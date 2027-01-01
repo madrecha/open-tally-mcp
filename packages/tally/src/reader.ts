@@ -25,6 +25,7 @@ import type {
   CompanyInfo,
   Completeness,
   GroupInfo,
+  LedgerBalance,
   LedgerInfo,
   LedgerStatement,
   MasterKind,
@@ -417,6 +418,25 @@ export class TallyReader {
       throw new TallyError("tally_exception", "Tally holds more than one entry with that id.");
     }
     return found[0] ? { detail: voucherDetail(found[0]), xml } : null;
+  }
+
+  /** Opening and closing balance as Tally holds them. Reads no vouchers, so it is fast. */
+  async ledgerBalance(company: string, query: Period & { ledger: string }): Promise<LedgerBalance> {
+    await this.requireCompany(company);
+    await this.requireDates(company, query);
+    const ledgers = await this.ledgers(company, { from: query.from, to: query.to });
+    const ledger = findLedger(ledgers, query.ledger);
+    if (!ledger) throw this.unknownLedger(query.ledger, ledgers);
+    // Tally's closing of the reserved Profit & Loss ledger includes the profit itself.
+    if (ledger.group === "") {
+      throw new TallyError(
+        "invalid",
+        "The balance of the Profit & Loss A/c cannot be read on its own. Ask for its statement, " +
+          "or for the profit and loss report.",
+      );
+    }
+    const { name, opening, closing } = ledger;
+    return { ledger: name, from: query.from, to: query.to, opening, closing };
   }
 
   async ledgerStatement(

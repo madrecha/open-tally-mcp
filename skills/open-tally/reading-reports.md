@@ -13,6 +13,8 @@
 - Periods: `this FY`, `last FY`, `this month`, `last month`, `this quarter`, `last quarter`,
   `April 2026`, `FY 2025-26`, `1 Apr 2026 to 30 Jun 2026`.
 - Without a period you get this financial year. The result says which dates were used.
+- If only a balance is asked ("cash as on 31 March"), give `summary_only: true` to
+  `get_ledger_statement`. Leave it out when transactions or period totals are wanted.
 - For "how much did we pay for X", call `search_vouchers` with `ledger`. It gives the totals.
 - For recent entries ("the last 5 payments"), call `search_vouchers` with `order: "newest"`. It
   searches this financial year unless you give a period.

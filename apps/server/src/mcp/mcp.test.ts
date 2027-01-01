@@ -244,6 +244,27 @@ describe("reading", () => {
     }
   });
 
+  test("a balance alone is read without the transactions", async () => {
+    const full = await ok("get_ledger_statement", { ledger: "cash" });
+    t.fake.requests.length = 0;
+    const short = await ok("get_ledger_statement", {
+      ledger: "cash",
+      summary_only: true,
+      page: 1,
+    });
+    expect(t.fake.requests.some((r) => r.includes("OtmVouchers"))).toBe(false);
+    for (const text of ["Opening balance ₹5,000.00 debit", "Closing balance ₹3,500.00 debit"]) {
+      expect(full).toContain(text.split(" balance ")[1]!);
+      expect(short).toContain(text);
+    }
+    expect(short).toContain("were not read");
+    expect(short).not.toContain("Total debit");
+    const missing = { ledger: "Casj", summary_only: true };
+    expect(await fails("get_ledger_statement", missing)).toContain('"Cash"');
+    const paged = { ledger: "cash", summary_only: true, page: 2 };
+    expect(await fails("get_ledger_statement", paged)).toContain("summary_only");
+  });
+
   test("outstanding bills with ageing", async () => {
     const text = await ok("get_outstanding", { kind: "receivables" });
     expect(text).toContain("Bills ₹2,000.00. Advances and credit notes ₹0.00.");

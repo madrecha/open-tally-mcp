@@ -393,11 +393,17 @@ const getLedgerStatement: Tool = {
   title: "Ledger statement",
   description:
     "All transactions of one ledger with opening, running and closing balance. Also the way to " +
-    'get a balance. Example: {"ledger": "Cash", "period": "April 2026"}.',
+    'get a balance: then give "summary_only": true, which is much faster. ' +
+    'Example: {"ledger": "Cash", "period": "April 2026"}.',
   write: false,
   annotations: readOnly,
   properties: {
     ledger: textField("Exact ledger name."),
+    summary_only: {
+      type: "boolean",
+      description:
+        "Just the opening and closing balance; faster, does not list transactions or period totals.",
+    },
     ...periodFields,
     company: companyField,
     page: pageField,
@@ -407,8 +413,22 @@ const getLedgerStatement: Tool = {
     const wanted = args.need("ledger", '"Cash"');
     const range = args.range(call.today);
     const page = args.page();
+    const summaryOnly = args.flag("summary_only") === true;
+    // Page 1 is let through, as some models always send it.
+    if (summaryOnly && page > 1) {
+      throw new ToolError('"page" lists transactions: leave out "summary_only" to use it.');
+    }
     const company = (await findCompany(call, args.text("company"))).name;
     const ledger = await findLedger(call, company, wanted);
+    if (summaryOnly) {
+      const b = await call.tally.ledgerBalance(company, { ...range, ledger: ledger.name });
+      return lines(
+        `Balance of ${call.shown.text(b.ledger)}, ${span(range)}.`,
+        `Opening balance ${amount(b.opening)}. Closing balance ${amount(b.closing)}.`,
+        'Transactions and period totals were not read. Call without "summary_only" for them.',
+        DATA_NOTE,
+      );
+    }
     const s = await call.tally.ledgerStatement(
       company,
       { ...range, ledger: ledger.name },

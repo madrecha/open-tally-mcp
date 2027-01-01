@@ -140,6 +140,15 @@ export interface VoucherDetail extends Omit<VoucherSummary, "lines"> {
   lockedLedgers: string[];
 }
 
+/** A ledger's balances for a period, without its transactions. */
+export interface LedgerBalance {
+  ledger: string;
+  from: string;
+  to: string;
+  opening: Amount;
+  closing: Amount;
+}
+
 export interface VoucherSearch {
   from: string;
   to: string;

@@ -121,6 +121,22 @@ describe("long periods", () => {
     expect([stopped.total, stopped.stoppedBy]).toEqual([1, "aborted"]);
   });
 
+  test("give a balance without reading any voucher", async () => {
+    const query = { ledger: "rent", from: "2025-04-01", to: "2025-12-31" };
+    const full = await client.ledgerStatement(C, query);
+    fake.requests.length = 0;
+    const balance = await client.ledgerBalance(C, query);
+    expect([balance.ledger, balance.opening, balance.closing]).toEqual([
+      "Rent",
+      full.opening,
+      full.closing,
+    ]);
+    expect(fake.requests.filter((r) => /OtmVouchers|<TYPE>Voucher<\/TYPE>/.test(r))).toEqual([]);
+    expect(await code(client.ledgerBalance(C, { ...query, ledger: "Nobody" }))).toBe("not_found");
+    fake.educationMode = true;
+    expect(await code(client.ledgerBalance(C, { ...query, to: "2025-12-15" }))).toBe("invalid");
+  });
+
   test("never make up a statement from part of the books", async () => {
     const query = { ledger: "Rent", from: "2025-04-01", to: "2025-12-31" };
     expect(await code(client.ledgerStatement(C, query, { deadlineMs: 0 }))).toBe("incomplete");
