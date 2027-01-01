@@ -221,7 +221,6 @@ describe("vouchers", () => {
   test("refuses to alter what it cannot keep", async () => {
     fake.addVoucher({
       date: "2025-04-01",
-      type: "Sales",
       extra:
         "<ISINVOICE>Yes</ISINVOICE><ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Paint" +
         "</STOCKITEMNAME></ALLINVENTORYENTRIES.LIST>",
@@ -233,9 +232,7 @@ describe("vouchers", () => {
     const id = fake.guid(fake.vouchers[0]!.masterId);
     const found = await client.getVoucher(C, { tallyId: id });
     expect(found?.voucher).toBeNull();
-    expect(found?.unsupported).toEqual(
-      expect.arrayContaining(["an invoice", "stock items", 'the voucher type "Sales"']),
-    );
+    expect(found?.unsupported).toEqual(expect.arrayContaining(["an invoice", "stock items"]));
     const error = await failure(client.alterVoucher(C, id, sale));
     expect(error.code).toBe("unsupported");
     expect(error.message).toContain("stock items");

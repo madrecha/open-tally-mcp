@@ -2,7 +2,13 @@
  * Lines holding details this package cannot express. They can only be sent back to Tally as it
  * wrote them, so an alter must leave them as they are.
  */
-import { quoted, VoucherLineSchema, type Voucher } from "@otm/shared";
+import {
+  quoted,
+  VoucherItemSchema,
+  VoucherLineSchema,
+  type Voucher,
+  type VoucherItem,
+} from "@otm/shared";
 
 import type { LockedLine, VoucherDetail } from "./types.ts";
 
@@ -59,4 +65,38 @@ export function lockedMessage(problem: LineMatch["problems"][number]): string {
         "Keep the date, or move the entry in Tally."
     : `${what}, which would be lost. Leave that line as it is (ledger, side, amount, bank and ` +
         "bill details), or make this change in Tally.";
+}
+
+/** A stock line in one writing, so that equal lines are equal. */
+function plainItem(item: VoucherItem): VoucherItem {
+  const parsed = VoucherItemSchema.safeParse(item);
+  const { description, discountPercent, ...rest } = parsed.success ? parsed.data : item;
+  return {
+    ...rest,
+    item: loose(rest.item),
+    unit: loose(rest.unit),
+    ledger: loose(rest.ledger),
+    ...(description ? { description } : {}),
+    ...(discountPercent && discountPercent !== "0" ? { discountPercent } : {}),
+  };
+}
+
+/**
+ * For each stock line of `next` that is unchanged: its place in `before`. Those are sent back to
+ * Tally as it wrote them, and need no new checks.
+ */
+export function matchItems(
+  before: readonly VoucherItem[],
+  next: readonly VoucherItem[],
+): Map<number, number> {
+  const kept = new Map<number, number>();
+  const old = before.map(plainItem);
+  const used = new Set<number>();
+  next.map(plainItem).forEach((item, to) => {
+    const from = old.findIndex((o, i) => !used.has(i) && Bun.deepEquals(item, o, true));
+    if (from < 0) return;
+    used.add(from);
+    kept.set(to, from);
+  });
+  return kept;
 }

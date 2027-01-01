@@ -27,7 +27,17 @@ function exportEnvelope(type: "Collection" | "Data", id: string, desc: string): 
 }
 
 export interface CollectionSpec extends Scope {
-  type: "Company" | "Ledger" | "Group" | "VoucherType" | "Voucher" | "Bill" | "StockItem";
+  type:
+    | "Company"
+    | "Ledger"
+    | "Group"
+    | "VoucherType"
+    | "Voucher"
+    | "Bill"
+    | "StockItem"
+    | "StockGroup"
+    | "Unit"
+    | "TaxUnit";
   fetch: string;
   /** TDL formula. Build any text in it with `tdlString`: a malformed one leaves Tally hanging. */
   filter?: string;
@@ -84,7 +94,7 @@ export function periodRequest(scope: Scope): string {
   );
 }
 
-/** `message` is ready-made XML for one LEDGER or VOUCHER element. */
+/** `message` is ready-made XML for one LEDGER, STOCKITEM or VOUCHER element. */
 export function importRequest(
   id: "All Masters" | "Vouchers",
   company: string,

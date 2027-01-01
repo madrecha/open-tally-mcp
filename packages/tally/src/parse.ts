@@ -1,7 +1,20 @@
 /** Tally's collection replies turned into our types. */
-import { VoucherSchema, type BankDetails, type BillReference, type BillType } from "@otm/shared";
+import {
+  GstinSchema,
+  INVOICE_TYPES,
+  ledgerPostings,
+  normalizeDecimal,
+  VoucherSchema,
+  type VoucherItem,
+  type VoucherType,
+  type BankDetails,
+  type BillReference,
+  type BillType,
+  type RegistrationType,
+} from "@otm/shared";
 
 import { TallyError } from "./errors.ts";
+import { quantityOf, rateOf } from "./gst.ts";
 import type {
   GroupInfo,
   LedgerInfo,
@@ -52,6 +65,18 @@ export function importResult(xml: string): ImportResult {
 }
 
 const masterName = (node: XmlNode): string => node.attrs.NAME ?? childText(node, "NAME");
+
+const REGISTRATION_NAMES: Record<string, RegistrationType> = {
+  Regular: "regular",
+  Composition: "composition",
+  "Unregistered/Consumer": "unregistered",
+  Unregistered: "unregistered",
+  Consumer: "consumer",
+  Unknown: "unknown",
+};
+
+export const registrationTypeOf = (name: string): RegistrationType | undefined =>
+  REGISTRATION_NAMES[name];
 
 /** Tally marks a top-level parent as "Primary". */
 const parentName = (node: XmlNode): string => {
@@ -276,6 +301,17 @@ const SAFE_LISTS = new Set([
   "BANKALLOCATIONS.LIST",
   "BILLALLOCATIONS.LIST",
 ]);
+/**
+ * Header lists of an invoice made on Tally's screens. An alter never sends them, and Tally keeps
+ * what an alter leaves out.
+ */
+const INVOICE_HEADER_LISTS = new Set([
+  "ADDRESS.LIST",
+  "BASICBUYERADDRESS.LIST",
+  "BASICORDERTERMS.LIST",
+  "INVOICEDELNOTES.LIST",
+  "INVOICEORDERLIST.LIST",
+]);
 /** Tally's own bookkeeping, present on every voucher. */
 const SYSTEM_LISTS = new Set(["OLDAUDITENTRYIDS.LIST", "PFTDLVERSIONINFO.LIST"]);
 
@@ -288,6 +324,7 @@ const LIST_NAMES: Record<string, string> = {
   "RATEDETAILS.LIST": "GST rate details",
   "TAXOBJECTALLOCATIONS.LIST": "tax details",
   "CASHDENOMINATION.LIST": "cash denominations",
+  "EWAYBILLDETAILS.LIST": "an e-way bill",
 };
 
 const UNSUPPORTED_FLAGS: Record<string, string> = {
@@ -308,44 +345,76 @@ const KEPT_VALUES: Record<string, string> = {
   CASHDENOMINATION: "cash denominations",
 };
 
+/** On an invoice these follow from the masters, unless somebody typed them in. */
+const INFERRED = new Set(["GSTRATEINFERAPPLICABILITY", "GSTHSNINFERAPPLICABILITY"]);
+export const AS_PER_MASTERS = "As per Masters/Company";
+
+/** Reverse charge, export and SEZ supplies, and e-invoices, are not handled. */
+function outOfScope(node: XmlNode): string | null {
+  const { name, text } = node;
+  if (name === "ISREVERSECHARGEAPPLICABLE" && text === "Yes") return "reverse charge";
+  if (name === "GSTOVRDNISREVCHARGEAPPL" && (text === "Yes" || text === "Applicable")) {
+    return "reverse charge";
+  }
+  if (name === "COUNTRYOFRESIDENCE" && text !== "India") return "an export or import";
+  if (name === "GSTREGISTRATIONTYPE" && /SEZ|Export|Overseas/i.test(text)) {
+    return "an export or SEZ supply";
+  }
+  if (name === "GSTOVRDNSTOREDNATURE" && /SEZ|Export|Import|Overseas|Reverse/i.test(text)) {
+    return "an export, SEZ or reverse charge supply";
+  }
+  if (name === "IRN") return "an e-invoice";
+  return null;
+}
+
+interface Scan {
+  /** Ledger names of the voucher, in small letters. */
+  ledgers: Set<string>;
+  problems: Set<string>;
+  /** The ledger lines that can be sent back as they are, with what locks them. */
+  locked: Map<XmlNode, Set<string>>;
+  invoice: boolean;
+  /** Top-level lists read elsewhere. */
+  skip: Set<string>;
+}
+
 /**
  * Adds to `problems` what stops the voucher being altered. Inside a ledger line, what was shown to
  * survive being sent back unchanged goes to that line's set in `locked` instead.
  */
-function findUnsupported(
-  node: XmlNode,
-  ledgers: Set<string>,
-  problems: Set<string>,
-  locked: Map<XmlNode, Set<string>>,
-  line?: Set<string>,
-): void {
+function findUnsupported(node: XmlNode, scan: Scan, line?: Set<string>, top = true): void {
+  const { ledgers, problems, locked, invoice } = scan;
   const keep = line ?? problems;
   for (const c of node.children) {
     if (hasContent(c)) {
       if (SYSTEM_LISTS.has(c.name)) continue;
-      const rates = c.name === "RATEDETAILS.LIST" && node.name === "ALLLEDGERENTRIES.LIST";
-      if (rates) keep.add("GST rate details");
-      else if (!SAFE_LISTS.has(c.name)) {
+      if (top && (scan.skip.has(c.name) || (invoice && INVOICE_HEADER_LISTS.has(c.name)))) continue;
+      const rates = c.name === "RATEDETAILS.LIST" && node.name.endsWith("LEDGERENTRIES.LIST");
+      if (rates) {
+        // On an invoice Tally fills these in again from the masters.
+        if (!invoice) keep.add("GST rate details");
+      } else if (invoice && c.name === "RATEOFINVOICETAX.LIST") {
+        keep.add("a tax rate set on the line");
+      } else if (!SAFE_LISTS.has(c.name)) {
         const known = LIST_NAMES[c.name];
         if (c.name.includes("UDF")) problems.add("custom fields");
         else problems.add(known ?? `details this app does not know (${c.name})`);
       }
-      findUnsupported(
-        c,
-        ledgers,
-        problems,
-        locked,
-        c.name === "ALLLEDGERENTRIES.LIST" ? locked.get(c) : line,
-      );
+      findUnsupported(c, scan, locked.get(c) ?? line, false);
       continue;
     }
     if (c.text === "") continue;
     const flag = UNSUPPORTED_FLAGS[c.name];
-    if (flag && c.text === "Yes") problems.add(flag);
+    if (flag && c.text === "Yes" && !(invoice && c.name === "ISINVOICE")) problems.add(flag);
     const value = UNSUPPORTED_VALUES[c.name];
-    if (value) problems.add(value);
+    if (value && !(invoice && c.name === "REFERENCEDATE")) problems.add(value);
     const kept = KEPT_VALUES[c.name];
     if (kept) keep.add(kept);
+    if (invoice) {
+      const scope = outOfScope(c);
+      if (scope) problems.add(scope);
+      if (INFERRED.has(c.name) && c.text !== AS_PER_MASTERS) keep.add("GST details typed by hand");
+    }
     if (c.name === "VATEXPAMOUNT" && signedPaise(c.text) !== 0) keep.add("VAT details");
     if (c.name === "AMOUNT" && c.text.includes("@")) problems.add("a foreign currency amount");
     if (c.name === "PAYMENTFAVOURING" && !ledgers.has(c.text.toLowerCase())) {
@@ -358,21 +427,136 @@ function findUnsupported(
   }
 }
 
-const SHARED_TYPES: Record<string, string> = {
+/** What a stock line may hold. Batches and godowns are only Tally's own defaults. */
+const ITEM_LISTS = new Set([
+  "BATCHALLOCATIONS.LIST",
+  "ACCOUNTINGALLOCATIONS.LIST",
+  "RATEDETAILS.LIST",
+  "BASICUSERDESCRIPTION.LIST",
+  "OLDAUDITENTRYIDS.LIST",
+]);
+const ALLOCATION_LISTS = new Set(["RATEDETAILS.LIST", "OLDAUDITENTRYIDS.LIST"]);
+const BATCH_DEFAULTS: [field: string, value: string, what: string][] = [
+  ["GODOWNNAME", "Main Location", "godowns"],
+  ["BATCHNAME", "Primary Batch", "batches"],
+  ["ORDERNO", "Not Applicable", "an order link"],
+  ["TRACKINGNUMBER", "Not Applicable", "a delivery or receipt note link"],
+  ["INDENTNO", "Not Applicable", "an order link"],
+];
+
+function checkLists(node: XmlNode, safe: Set<string>, problems: Set<string>): void {
+  for (const c of node.children) {
+    if (!hasContent(c) || safe.has(c.name)) continue;
+    if (c.name.includes("UDF")) problems.add("custom fields");
+    else problems.add(LIST_NAMES[c.name] ?? `details this app does not know (${c.name})`);
+  }
+}
+
+/** One stock line, or `null` when the shared form cannot hold it; `problems` then says why. */
+function stockItemLine(entry: XmlNode, problems: Set<string>): VoucherItem | null {
+  checkLists(entry, ITEM_LISTS, problems);
+  const batches = children(entry, "BATCHALLOCATIONS.LIST").filter(hasContent);
+  if (batches.length > 1) problems.add("more than one batch or godown on a stock line");
+  for (const batch of batches) {
+    checkLists(batch, ALLOCATION_LISTS, problems);
+    for (const [field, value, what] of BATCH_DEFAULTS) {
+      if (![value, ""].includes(childText(batch, field))) problems.add(what);
+    }
+  }
+  for (const c of entry.children) {
+    const scope = outOfScope(c);
+    if (scope) problems.add(scope);
+  }
+  const allocations = children(entry, "ACCOUNTINGALLOCATIONS.LIST").filter(hasContent);
+  const allocation = allocations[0];
+  if (allocation) checkLists(allocation, ALLOCATION_LISTS, problems);
+  const amount = childText(entry, "AMOUNT");
+  if (amount.includes("@")) problems.add("a foreign currency amount");
+  if (
+    allocations.length !== 1 ||
+    signedPaise(childText(allocation, "AMOUNT")) !== signedPaise(amount)
+  ) {
+    problems.add("a stock line split across ledgers");
+  }
+
+  const actual = childText(entry, "ACTUALQTY");
+  const quantity = quantityOf(actual);
+  const billed = quantityOf(childText(entry, "BILLEDQTY") || actual);
+  if (!quantity) {
+    problems.add(actual.trim() === "" ? "a stock line without a quantity" : "a compound unit");
+  } else if (billed?.quantity !== quantity.quantity || billed.unit !== quantity.unit) {
+    problems.add("a billed quantity that differs from the actual quantity");
+  }
+  const rate = rateOf(childText(entry, "RATE"));
+  if (!rate) problems.add("a stock line without a rate");
+  else if (quantity && rate.unit !== "" && rate.unit !== quantity.unit) {
+    problems.add("a rate in another unit");
+  }
+  if (!quantity || !rate || !allocation) return null;
+
+  const discount = normalizeDecimal(childText(entry, "DISCOUNT")) ?? "0";
+  const description = children(entry, "BASICUSERDESCRIPTION.LIST")
+    .flatMap((list) => children(list, "BASICUSERDESCRIPTION").map((d) => d.text))
+    .join("\n");
+  return {
+    item: childText(entry, "STOCKITEMNAME"),
+    quantity: quantity.quantity,
+    unit: quantity.unit,
+    rate: rate.rate,
+    ...(discount === "0" ? {} : { discountPercent: discount }),
+    amountPaise: Math.abs(signedPaise(amount)),
+    ledger: childText(allocation, "LEDGERNAME"),
+    side: childText(entry, "ISDEEMEDPOSITIVE") === "Yes" ? "debit" : "credit",
+    ...(description === "" ? {} : { description }),
+  };
+}
+
+/** The party of an invoice, with what the voucher itself says about it. */
+function invoiceParty(node: XmlNode): unknown {
+  const gstin = GstinSchema.safeParse(childText(node, "PARTYGSTIN"));
+  const type = registrationTypeOf(childText(node, "GSTREGISTRATIONTYPE"));
+  const state = childText(node, "STATENAME");
+  const place = childText(node, "PLACEOFSUPPLY");
+  return {
+    ledger: childText(node, "PARTYLEDGERNAME"),
+    ...(state === "" ? {} : { state }),
+    // One Tally holds that is not a GSTIN stays there, as an alter does not send it.
+    ...(gstin.success ? { gstin: gstin.data } : {}),
+    ...(type === undefined ? {} : { registrationType: type }),
+    ...(place === "" ? {} : { placeOfSupply: place }),
+  };
+}
+
+const SHARED_TYPES: Record<string, VoucherType> = {
   Journal: "journal",
   Payment: "payment",
   Receipt: "receipt",
   Contra: "contra",
+  Sales: "sales",
+  Purchase: "purchase",
+  "Credit Note": "credit_note",
+  "Debit Note": "debit_note",
 };
+const INVOICES: readonly string[] = INVOICE_TYPES;
 
 export function voucherDetail(node: XmlNode): VoucherDetail {
   const summary = voucherSummary(node);
   const problems = new Set<string>();
+  const type = SHARED_TYPES[summary.voucherTypeName];
+  const invoice = type !== undefined && INVOICES.includes(type);
+  // On an invoice LEDGERENTRIES are the party, tax and other lines; ALLLEDGERENTRIES repeats them
+  // and adds the sales or purchase ledger of the stock lines.
+  const own = invoice ? children(node, "LEDGERENTRIES.LIST").filter(hasContent) : [];
+  const entries = own.length > 0 ? own : entryNodes(node);
+  const stock = invoice ? children(node, "ALLINVENTORYENTRIES.LIST").filter(hasContent) : [];
   // Only these lines can be sent back as they are.
   const locked = new Map(
-    children(node, "ALLLEDGERENTRIES.LIST").map((entry) => [entry, new Set<string>()]),
+    (invoice ? own : children(node, "ALLLEDGERENTRIES.LIST")).map((entry) => [
+      entry,
+      new Set<string>(),
+    ]),
   );
-  const lines = entryNodes(node).map((entry) => {
+  const lines = entries.map((entry) => {
     const line: VoucherDetail["lines"][number] = {
       ledger: childText(entry, "LEDGERNAME"),
       ...entrySide(entry),
@@ -384,17 +568,34 @@ export function voucherDetail(node: XmlNode): VoucherDetail {
     if (bills.length > 0) line.bills = bills.map((b) => billReference(b, summary.date, problems));
     return line;
   });
+  const items = stock.flatMap((entry) => stockItemLine(entry, problems) ?? []);
 
-  findUnsupported(node, new Set(lines.map((l) => l.ledger.toLowerCase())), problems, locked);
-  const type = SHARED_TYPES[summary.voucherTypeName];
+  const ledgerNames = [...lines.map((l) => l.ledger), ...items.map((i) => i.ledger)];
+  findUnsupported(node, {
+    ledgers: new Set(ledgerNames.map((name) => name.toLowerCase())),
+    problems,
+    locked,
+    invoice,
+    skip: new Set([
+      ...(own.length > 0 ? ["ALLLEDGERENTRIES.LIST"] : []),
+      ...(invoice ? ["ALLINVENTORYENTRIES.LIST"] : []),
+    ]),
+  });
   if (!type) problems.add(`the voucher type "${summary.voucherTypeName}"`);
+  if (invoice && childText(node, "ISINVOICE") !== "Yes") {
+    problems.add("an entry not made as an invoice");
+  }
   const effective = isoDate(childText(node, "EFFECTIVEDATE"));
   if (effective !== "" && effective !== summary.date) problems.add("a different effective date");
 
+  const referenceDate = isoDate(childText(node, "REFERENCEDATE"));
   const parsed = VoucherSchema.safeParse({
     type,
     date: summary.date,
     lines,
+    ...(invoice ? { party: invoiceParty(node) } : {}),
+    ...(items.length > 0 ? { items } : {}),
+    ...(invoice && referenceDate !== "" ? { referenceDate } : {}),
     ...(summary.narration === "" ? {} : { narration: summary.narration }),
     ...(summary.voucherNumber === "" ? {} : { voucherNumber: summary.voucherNumber }),
     ...(summary.reference === "" ? {} : { reference: summary.reference }),
@@ -402,7 +603,7 @@ export function voucherDetail(node: XmlNode): VoucherDetail {
   if (!parsed.success && problems.size === 0) problems.add("values outside the supported limits");
 
   const remote = childText(node, "REMOTEGUID");
-  const lockedLines = entryNodes(node).flatMap((entry, at) => {
+  const lockedLines = entries.flatMap((entry, at) => {
     const reasons = [...(locked.get(entry) ?? [])];
     if (reasons.length === 0) return [];
     const ledger = lines[at]!.ledger;
@@ -415,8 +616,10 @@ export function voucherDetail(node: XmlNode): VoucherDetail {
     lockedLines,
     lockedLedgers: lockedLines.map((l) => l.ledger),
     remoteId: remote,
-    lines,
+    // The lines first, so that their places match those of `voucher.lines`.
+    lines: [...lines, ...ledgerPostings({ lines: [], items })],
     voucher: parsed.success && problems.size === 0 ? parsed.data : null,
+    ...(invoice ? { gstUncertain: childText(node, "VCHGSTSTATUSISUNCERTAIN") === "Yes" } : {}),
     unsupported: [...problems],
   };
 }

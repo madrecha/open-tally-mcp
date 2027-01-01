@@ -1,14 +1,26 @@
 /** Everything that only reads from Tally. */
 import { quoted } from "@otm/shared";
 import { addMonths, Budget, monthStart, readInChunks } from "./chunks.ts";
-import { notYet, TallyError } from "./errors.ts";
+import { TallyError } from "./errors.ts";
 import { rank } from "./fuzzy.ts";
+import {
+  datedRecords,
+  dutyHeadOf,
+  gstOfMaster,
+  masterName,
+  recordOn,
+  stockGroupInfo,
+  stockItemInfo,
+  today,
+  unitInfo,
+} from "./gst.ts";
 import {
   collectionItems,
   dueDate,
   groupInfo,
   ledgerInfo,
   reportLines,
+  registrationTypeOf,
   reportVouchers,
   stockLines,
   voucherDetail,
@@ -18,6 +30,7 @@ import {
   periodRequest,
   reportRequest,
   voucherReportRequest,
+  type CollectionSpec,
 } from "./requests.ts";
 import { TallyTransport, type TransportOptions } from "./transport.ts";
 import type {
@@ -50,7 +63,15 @@ import type {
   VoucherTypeInfo,
 } from "./types.ts";
 import { compactDate, daysBetween, isoDate, signedPaise, toAmount } from "./values.ts";
-import { childText, descendants, parseXml, tdlString } from "./xml.ts";
+import {
+  children,
+  childText,
+  descendants,
+  parseXml,
+  rawElements,
+  tdlString,
+  type XmlNode,
+} from "./xml.ts";
 
 export interface Period {
   from: string;
@@ -59,7 +80,13 @@ export interface Period {
 
 /** Later than any entry, and a day Education mode accepts. */
 const END_OF_TIME = "2099-12-31";
-const FULL_FIELDS = "*,ALLLEDGERENTRIES.*,ALLINVENTORYENTRIES.*";
+// An invoice holds its ledger lines in LEDGERENTRIES and, with the item ledgers, in ALLLEDGERENTRIES.
+const FULL_FIELDS = "*,ALLLEDGERENTRIES.*,LEDGERENTRIES.*,ALLINVENTORYENTRIES.*";
+const STOCK_ITEM_FIELDS =
+  "NAME,PARENT,BASEUNITS,GUID,MASTERID,ALTERID,CLOSINGBALANCE,CLOSINGRATE,CLOSINGVALUE," +
+  "LANGUAGENAME.LIST";
+const LEDGER_TAX_FIELDS =
+  "NAME,TAXTYPE,GSTDUTYHEAD,GSTDETAILS.*,HSNDETAILS.*,LEDMAILINGDETAILS.*,LEDGSTREGDETAILS.*";
 const LEDGER_FIELDS = "NAME,PARENT,GUID,MASTERID,ALTERID,OPENINGBALANCE,CLOSINGBALANCE";
 const TALLY_ID = /^[0-9a-fA-F-]{8,80}$/;
 export const REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -151,31 +178,123 @@ export class TallyReader {
     return collectionItems(xml, "GROUP").map(groupInfo);
   }
 
-  // ---- stock and GST facts: not built yet ----
+  // ---- stock and GST facts ----
 
-  stockItems(_company: string): Promise<StockItemInfo[]> {
-    return Promise.reject(notYet("Reading stock items"));
+  async stockItems(company: string): Promise<StockItemInfo[]> {
+    await this.requireCompany(company);
+    const { nodes } = await this.masters(company, "StockItem", "STOCKITEM", STOCK_ITEM_FIELDS);
+    return nodes.map(stockItemInfo);
   }
 
-  stockGroups(_company: string): Promise<StockGroupInfo[]> {
-    return Promise.reject(notYet("Reading stock groups"));
+  async stockGroups(company: string): Promise<StockGroupInfo[]> {
+    await this.requireCompany(company);
+    const { nodes } = await this.masters(company, "StockGroup", "STOCKGROUP", "NAME,PARENT,GUID");
+    return nodes.map(stockGroupInfo);
   }
 
-  units(_company: string): Promise<UnitInfo[]> {
-    return Promise.reject(notYet("Reading units"));
+  async units(company: string): Promise<UnitInfo[]> {
+    await this.requireCompany(company);
+    const { nodes } = await this.masters(
+      company,
+      "Unit",
+      "UNIT",
+      "NAME,ORIGINALNAME,ISSIMPLEUNIT,DECIMALPLACES,REPORTINGUQCDETAILS.*",
+    );
+    return nodes.map(unitInfo);
   }
 
-  companyTaxInfo(_company: string): Promise<CompanyTaxInfo> {
-    return Promise.reject(notYet("Reading the company's GST details"));
+  async companyTaxInfo(company: string): Promise<CompanyTaxInfo> {
+    await this.requireCompany(company);
+    const fields =
+      "NAME,ISGSTON,ISINVENTORYON,ISINTEGRATED,ISBATCHWISEON,ISMULTIGODOWNON,ISBILLWISEON,STATENAME";
+    const { nodes } = await this.masters(company, "Company", "COMPANY", fields);
+    const about = nodes.find((n) => masterName(n) === company);
+    const flag = (name: string): boolean => childText(about, name) === "Yes";
+    // A company has one GST registration master for each GSTIN; the first is taken.
+    const taxUnits = await this.masters(company, "TaxUnit", "TAXUNIT", "*");
+    const unit = taxUnits.nodes.find((n) => n.attrs.TAXTYPE === "GST");
+    const registration = children(unit, "GSTREGISTRATIONDETAILS.LIST").findLast(
+      (r) => r.children.length > 0,
+    );
+    const type = registrationTypeOf(childText(registration, "REGISTRATIONTYPE"));
+    return {
+      gst: flag("ISGSTON"),
+      state: childText(unit, "STATENAME") || childText(about, "STATENAME"),
+      gstin: childText(unit, "GSTREGNUMBER"),
+      ...(type === undefined ? {} : { registrationType: type }),
+      inventory: flag("ISINVENTORYON"),
+      integrated: flag("ISINTEGRATED"),
+      batches: flag("ISBATCHWISEON"),
+      godowns: flag("ISMULTIGODOWNON"),
+      billWise: flag("ISBILLWISEON"),
+    };
   }
 
   /** One answer for each name Tally has, with the details in force on `asOf` (default: today). */
-  ledgerTaxInfo(
-    _company: string,
-    _names: readonly string[],
-    _asOf?: string,
+  async ledgerTaxInfo(
+    company: string,
+    names: readonly string[],
+    asOf?: string,
   ): Promise<LedgerTaxInfo[]> {
-    return Promise.reject(notYet("Reading the GST details of ledgers"));
+    const ledgers = await this.ledgers(company);
+    const wanted = new Map<number, LedgerInfo>();
+    for (const name of names) {
+      const found = findLedger(ledgers, name);
+      if (found) wanted.set(found.masterId, found);
+    }
+    if (wanted.size === 0) return [];
+    const date = asOf === undefined ? today() : compactDate(asOf);
+    const { nodes, raw } = await this.masters(
+      company,
+      "Ledger",
+      "LEDGER",
+      LEDGER_TAX_FIELDS,
+      [...wanted.keys()].map((id) => `$MasterID = ${id}`).join(" OR "),
+    );
+    return nodes.map((node, at) => {
+      const gst = gstOfMaster(raw[at] ?? "", date);
+      const head = dutyHeadOf(childText(node, "TAXTYPE"), childText(node, "GSTDUTYHEAD"));
+      const mailing = recordOn(datedRecords(raw[at] ?? "", "LEDMAILINGDETAILS.LIST"), date)?.node;
+      const registration = recordOn(
+        datedRecords(raw[at] ?? "", "LEDGSTREGDETAILS.LIST"),
+        date,
+      )?.node;
+      const type = registrationTypeOf(childText(registration, "GSTREGISTRATIONTYPE"));
+      const optional = {
+        taxability: gst.taxability,
+        gstRate: gst.gstRate,
+        cessValuationSet: gst.cessValuationSet,
+        hsn: gst.hsn,
+        state: childText(mailing, "STATE"),
+        gstin: childText(registration, "GSTIN"),
+        registrationType: type,
+      };
+      return {
+        ledger: masterName(node),
+        ...(head === undefined ? {} : { dutyHead: head }),
+        ...(Object.fromEntries(
+          Object.entries(optional).filter(([, v]) => v !== undefined && v !== ""),
+        ) as Omit<typeof optional, "state" | "gstin">),
+      };
+    });
+  }
+
+  /** The masters of one kind, each also as the XML Tally wrote. */
+  protected async masters(
+    company: string,
+    type: CollectionSpec["type"],
+    tag: string,
+    fetch: string,
+    filter?: string,
+  ): Promise<{ nodes: XmlNode[]; raw: string[] }> {
+    const xml = await this.transport.send(
+      collectionRequest({ type, fetch, company, ...(filter === undefined ? {} : { filter }) }),
+    );
+    return {
+      // CMPINFO holds counters with the same names, so only what is in the collection counts.
+      nodes: collectionItems(xml, tag),
+      raw: rawElements(xml.slice(xml.indexOf("<COLLECTION")), tag),
+    };
   }
 
   async voucherTypes(company: string): Promise<VoucherTypeInfo[]> {
@@ -198,7 +317,6 @@ export class TallyReader {
     options: { kinds?: MasterKind[]; limit?: number; view?: (name: string) => string } = {},
   ): Promise<MasterMatch[]> {
     const kinds = options.kinds ?? ["ledger", "group", "voucherType"];
-    if (kinds.includes("stockItem")) throw notYet("Searching stock items");
     const all: { kind: MasterKind; name: string; parent: string; names: string[] }[] = [];
     if (kinds.includes("ledger")) {
       for (const l of await this.ledgers(company)) {
@@ -213,6 +331,16 @@ export class TallyReader {
     if (kinds.includes("voucherType")) {
       for (const v of await this.voucherTypes(company)) {
         all.push({ kind: "voucherType", name: v.name, parent: v.parent, names: [v.name] });
+      }
+    }
+    if (kinds.includes("stockItem")) {
+      for (const i of await this.stockItems(company)) {
+        all.push({
+          kind: "stockItem",
+          name: i.name,
+          parent: i.group,
+          names: [i.name, ...i.aliases],
+        });
       }
     }
     const view = options.view ?? ((name: string) => name);
