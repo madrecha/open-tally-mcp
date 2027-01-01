@@ -109,8 +109,9 @@ Rules:
 
 ## 7. Skills
 
-One set of guidance files in the repository, delivered two ways:
+One set of guidance files in the repository, delivered three ways:
 - installed as a skill by the Connect button, where the app supports skills;
+- read from the MCP server as skills (SEP-2640), where the app supports that;
 - sent as MCP server instructions and prompts everywhere else.
 
 Topics: finding ledgers, choosing a voucher type, GST entries, reading reports, handling drafts.
