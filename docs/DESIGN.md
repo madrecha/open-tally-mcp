@@ -150,7 +150,7 @@ given to the AI, so every chat starts with them.
 
 First apps: Claude Desktop, Claude Code, OpenCode, Pi (through its MCP adapter extension). Others follow.
 
-Pages: Home, Approvals, Companies, Log, Connect, Settings.
+Pages: Home, Approvals, Companies, Log, Connect, Settings, What can I ask? (ready requests to copy).
 
 ## 10. Security and privacy
 

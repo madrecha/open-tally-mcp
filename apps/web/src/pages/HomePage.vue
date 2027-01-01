@@ -132,6 +132,7 @@ useLayer({ actions: homeActions });
             <AppIcon :icon="CircleCheck" :size="28" />
             <h3>Nothing needs you now</h3>
             <p>When an AI app prepares an entry, it appears here by itself.</p>
+            <router-link to="/ask">See what you can ask your AI app</router-link>
           </div>
           <ul v-else class="tasks">
             <li

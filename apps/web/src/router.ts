@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 
 import ApprovalsPage from "./pages/ApprovalsPage.vue";
+import AskPage from "./pages/AskPage.vue";
 import CompaniesPage from "./pages/CompaniesPage.vue";
 import ConnectPage from "./pages/ConnectPage.vue";
 import HomePage from "./pages/HomePage.vue";
@@ -16,6 +17,7 @@ export const router = createRouter({
     { path: "/log", component: LogPage, meta: { title: "Log" } },
     { path: "/connect", component: ConnectPage, meta: { title: "Connect" } },
     { path: "/settings", component: SettingsPage, meta: { title: "Settings" } },
+    { path: "/ask", component: AskPage, meta: { title: "What can I ask?" } },
     { path: "/:unknown(.*)*", redirect: "/" },
   ],
 });

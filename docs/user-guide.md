@@ -103,6 +103,11 @@ Open Tally MCP itself has no usage tracking. It talks to Tally and, for updates,
 An AI app that can run any command on your computer could get around the program's protections. Do not rely on them
 against such an app.
 
+## What can I ask?
+
+The **What can I ask?** page (Alt+7) has ready requests in plain words, and a short form that writes one from your
+blanks. Press **Copy**, paste it into your AI app and send it.
+
 ## The three modes
 
 Change the mode on **Settings**, under **What may AI apps do?**
@@ -282,7 +287,7 @@ Press **?** or **F1** on the page for the full list.
 | Key | What it does |
 |---|---|
 | Alt+G | Go to a page or action |
-| Alt+1 to Alt+6 | Home, Approvals, Companies, Log, Connect, Settings |
+| Alt+1 to Alt+7 | Home, Approvals, Companies, Log, Connect, Settings, What can I ask? |
 | Up, Down, Home, End | Move in a list of entries |
 | Enter | Open the entry; in a form, next field |
 | Space | Select the entry |

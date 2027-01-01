@@ -48,6 +48,7 @@ useLayer({ actions: connectActions });
     <p>
       Connect your AI app, so that it can work with your Tally. Before an app’s settings file is
       changed, a backup copy of it is saved. Disconnect takes out only what Open Tally MCP added.
+      Once connected, see <router-link to="/ask">what you can ask</router-link>.
     </p>
     <PageState :loading="!store.clients" :error="store.error" @retry="store.load()">
       <section aria-labelledby="found">
