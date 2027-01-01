@@ -29,7 +29,7 @@ function exportEnvelope(type: "Collection" | "Data", id: string, desc: string): 
 export interface CollectionSpec extends Scope {
   type: "Company" | "Ledger" | "Group" | "VoucherType" | "Voucher" | "Bill" | "StockItem";
   fetch: string;
-  /** TDL formula. Build any text in it with `tdlString`. */
+  /** TDL formula. Build any text in it with `tdlString`: a malformed one leaves Tally hanging. */
   filter?: string;
 }
 

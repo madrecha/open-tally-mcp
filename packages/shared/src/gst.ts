@@ -1,6 +1,7 @@
 /**
  * Checks the GST amounts of an invoice against what Tally holds about its ledgers and items. The
- * amounts are given by the AI or the user: this only warns, and never works out what to post. Where
+ * amounts are given by the AI or the user: by the owner's decision this only warns, never refuses
+ * and never fills in. It is needed because Tally accepts wrong tax, even IGST within a state. Where
  * something is unknown it says that it could not check; no warning never means more than that.
  * Cess is not checked, and reverse charge and exports are not handled.
  */

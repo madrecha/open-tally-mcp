@@ -136,6 +136,9 @@ export class TallyTransport {
 /**
  * Two requests stopped Tally in testing: a master Delete with nothing inside it, and an export of
  * TYPE Object for a voucher.
+ *
+ * A master delete works with a `NAME.LIST` child, which is why an empty one is refused. The empty
+ * delete was seen to stop Tally for a ledger only. UNIT and GODOWN are not covered here yet.
  */
 function crashesTally(xml: string): boolean {
   if (/<TYPE>\s*Object\s*<\/TYPE>/i.test(xml)) return true;

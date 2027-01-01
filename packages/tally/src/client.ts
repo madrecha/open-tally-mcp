@@ -45,7 +45,13 @@ const TYPE_NAMES: Record<VoucherType, string> = {
   debit_note: "Debit Note",
 };
 
-/** Invoices need other forms than `voucherBody` writes. Refused until those are built. */
+/**
+ * Invoices need other forms than `voucherBody` writes. Refused until those are built.
+ *
+ * Without stock lines an invoice needs PERSISTEDVIEW "Invoice Voucher View" (or that OBJVIEW), or
+ * the import fails and gives no reason. An alter must send unchanged lines back as exported: a
+ * stock line rebuilt from its values loses its description and its batch's order number.
+ */
 function refuseInvoice(voucher: Voucher): void {
   if (isInvoice(voucher.type)) throw notYet("Saving GST invoices");
 }
@@ -123,7 +129,8 @@ export class TallyClient extends TallyReader {
           `${tag("DATE", compactDate(voucher.date))}${tag("VOUCHERTYPENAME", type)}</VOUCHER>`,
       );
     }
-    // "Altered" here means a failed attempt with this id was sitting in the exceptions list.
+    // "Altered" here means a failed attempt with this id was sitting in the exceptions list, or a
+    // voucher with it was deleted earlier: Tally then creates it but reports ALTERED 1, CREATED 0.
     if (result.errors + result.exceptions > 0 || result.created + result.altered !== 1) {
       throw rejected(result);
     }
@@ -279,6 +286,9 @@ export class TallyClient extends TallyReader {
     return Promise.reject(notYet("Reading stock items"));
   }
 
+  // Check existence first, both ways: Create on an existing name alters that item, and Alter on a
+  // missing one creates it. An alter replaces GSTDETAILS.LIST and HSNDETAILS.LIST as a whole, so
+  // read every dated record and send all of them back.
   createStockItem(_company: string, _item: StockItem): Promise<StockItemWriteResult> {
     return Promise.reject(notYet("Creating stock items"));
   }
@@ -293,6 +303,7 @@ export class TallyClient extends TallyReader {
     return Promise.reject(notYet("Changing stock items"));
   }
 
+  // Send NAME.LIST inside the delete: an empty delete of a master is what stopped Tally.
   deleteStockItem(
     _company: string,
     _name: string,

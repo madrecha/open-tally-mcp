@@ -102,8 +102,12 @@ const DISCOUNT_TOO_HIGH = "A discount is at least 0 and under 100 percent.";
 
 const itemShape = {
   item: name,
+  // Tally silently drops the quantity for a unit it does not have, keeping the amount. Check the
+  // unit before sending, and read quantity and unit back after writing.
   unit: name,
   ledger: name,
+  // Explicit because stock moves by Tally's ISDEEMEDPOSITIVE flag, not by the sign of the amount:
+  // sent without the flag, a sale adds to stock. Whoever writes the XML must always send it.
   side: SideSchema,
   description: text.optional(),
 };
@@ -183,6 +187,7 @@ const headerShape = {
   type: VoucherTypeSchema,
   date: IsoDateSchema,
   narration: text.optional(),
+  // Tally accepts a number already used without a word.
   voucherNumber: text.optional(),
   reference: text.optional(),
   /** Invoices only. */

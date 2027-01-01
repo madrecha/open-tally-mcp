@@ -30,9 +30,12 @@ export const SKILL_FILES: Readonly<Record<string, string>> = {
 export const SKILL_NAME = "open-tally";
 
 /**
- * The files as the Skills extension serves them, at `skill://open-tally/...`. A problem never stops
- * the app: a skill that is not valid is left out, and `null` means the extension is not offered.
- * Instructions and prompts work either way.
+ * The files as the Skills extension serves them, at `skill://open-tally/...`.
+ * Clients on the older handshake are offered it too: that is the SDK's default, and it was left so
+ * because it changes nothing in their tools or prompts.
+ *
+ * A problem never stops the app: a skill that is not valid is left out, and `null` means the
+ * extension is not offered. Instructions and prompts work either way.
  */
 export async function loadSkills(
   files: Readonly<Record<string, string>> = SKILL_FILES,

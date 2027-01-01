@@ -37,6 +37,8 @@ export function escapeXml(value: string): string {
 /**
  * A TDL string expression for `value`. TDL has no escape character inside quotes, so quotes and
  * line breaks are joined in by character code. The result still has to go through `escapeXml`.
+ * Never build a formula any other way: a malformed one opens an error box in Tally, which then
+ * answers nothing until someone presses OK.
  */
 export function tdlString(value: string): string {
   const clean = value.replace(FORBIDDEN, "").replace(/\r\n?/g, "\n");

@@ -89,6 +89,8 @@ export function createMcpRoutes(ctx: AppContext, options: McpOptions = {}): Hono
       { name: "open-tally-mcp", title: "Open Tally MCP", version: ctx.version },
       { instructions: INSTRUCTIONS, extensions: catalog ? [catalog] : [] },
     );
+    // The SDK offers the extension on the older handshake too. Left so: it changes nothing in what
+    // those clients see of tools and prompts.
     const { server } = mcp;
     server.registerCapabilities({ tools: {}, prompts: {} });
 

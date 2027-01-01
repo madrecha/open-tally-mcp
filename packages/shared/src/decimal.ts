@@ -102,6 +102,7 @@ export function expectedAmountPaise(
  * Whether `amountPaise` can be quantity × rate less discount. A rate is taken as rounded at its
  * last decimal (at least the second, which is what Tally keeps), so it may be out by half of that
  * for every unit; one paisa more is allowed for rounding the amount.
+ * Tally accepts any amount beside a quantity and rate, so a mistake is caught only by this.
  */
 export function amountAgrees(
   quantity: string,

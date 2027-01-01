@@ -843,6 +843,7 @@ const getDraft: Tool = {
     if (!draft) {
       throw new ToolError(`There is no draft "${id}". Copy the id from the save or delete reply.`);
     }
+    // Built each time from the id: a link remembered in memory was lost when the program restarted.
     const link = draft.status === "draft" ? call.ctx.draftUrl(draft.id) : undefined;
     const note = draft.tallyResult?.message;
     const problems = draft.validationMessages.map((m) => m.message);

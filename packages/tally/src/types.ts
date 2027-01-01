@@ -343,7 +343,13 @@ export interface UnitInfo {
   decimalPlaces: number;
 }
 
-/** What the company has turned on, and its GST registration. */
+/**
+ * What the company has turned on, and its GST registration.
+ *
+ * Imported test invoices were marked GST-uncertain by Tally, and GSTR-1 gives the reason as "Cess
+ * Valuation Type is invalid or not specified". The fix is not proven yet, so do not assume an
+ * invoice is ready for returns. See docs/tally-notes.md for what has been established since.
+ */
 export interface CompanyTaxInfo {
   gst: boolean;
   /** Empty when Tally holds none. */
