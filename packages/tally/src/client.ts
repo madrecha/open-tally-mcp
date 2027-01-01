@@ -4,35 +4,66 @@
  */
 import {
   isInvoice,
+  ledgerPostings,
   LedgerSchema,
   quoted,
+  StockItemSchema,
   VoucherSchema,
   type Ledger,
   type RegistrationType,
   type StockItem,
   type Voucher,
+  type VoucherItem,
   type VoucherLine,
+  type VoucherParty,
   type VoucherType,
   CONTACT_FIELDS,
   type ContactField,
 } from "@otm/shared";
 
-import { notYet, TallyError, type NeedsCheck } from "./errors.ts";
-import { lockedMessage, matchLines } from "./locked.ts";
-import { collectionItems, importResult, type ImportResult } from "./parse.ts";
+import { TallyError, type NeedsCheck } from "./errors.ts";
+import {
+  datedRecords as rawRecords,
+  gstOfMaster,
+  masterName,
+  recordOn,
+  stockItemOf,
+  today,
+} from "./gst.ts";
+import { partyXml, stockEntryXml } from "./invoice-xml.ts";
+import { rank } from "./fuzzy.ts";
+import { lockedMessage, matchItems, matchLines } from "./locked.ts";
+import {
+  AS_PER_MASTERS,
+  collectionItems,
+  importResult,
+  registrationTypeOf,
+  type ImportResult,
+} from "./parse.ts";
 import { findLedger, remoteIdFor, TallyReader } from "./reader.ts";
 import { collectionRequest, importRequest } from "./requests.ts";
+import { stockItemXml } from "./stock-xml.ts";
 import type {
   LedgerInfo,
   LedgerWriteResult,
   StockItemDetail,
+  StockItemInfo,
   StockItemWriteResult,
   VoucherDetail,
   VoucherWriteResult,
   WriteResult,
 } from "./types.ts";
 import { compactDate, namedDate, signedPaise, tallyAmount, toAmount } from "./values.ts";
-import { child, children, childText, decodeXml, escapeXml, type XmlNode } from "./xml.ts";
+import {
+  child,
+  children,
+  childText,
+  decodeXml,
+  escapeXml,
+  rawChildren,
+  rawElements,
+  type XmlNode,
+} from "./xml.ts";
 
 const TYPE_NAMES: Record<VoucherType, string> = {
   journal: "Journal",
@@ -45,16 +76,16 @@ const TYPE_NAMES: Record<VoucherType, string> = {
   debit_note: "Debit Note",
 };
 
-/**
- * Invoices need other forms than `voucherBody` writes. Refused until those are built.
- *
- * Without stock lines an invoice needs PERSISTEDVIEW "Invoice Voucher View" (or that OBJVIEW), or
- * the import fails and gives no reason. An alter must send unchanged lines back as exported: a
- * stock line rebuilt from its values loses its description and its batch's order number.
- */
-function refuseInvoice(voucher: Voucher): void {
-  if (isInvoice(voucher.type)) throw notYet("Saving GST invoices");
-}
+const INVOICE_VIEW = "Invoice Voucher View";
+const ACCOUNTING_VIEW = "Accounting Voucher View";
+const viewOf = (type: VoucherType): string => (isInvoice(type) ? INVOICE_VIEW : ACCOUNTING_VIEW);
+
+const STOCK_ITEM_DETAIL_FIELDS =
+  "NAME,PARENT,BASEUNITS,ADDITIONALUNITS,GUID,MASTERID,ALTERID,CLOSINGBALANCE,CLOSINGRATE," +
+  "CLOSINGVALUE,OPENINGBALANCE,OPENINGRATE,OPENINGVALUE,GSTAPPLICABLE,GSTTYPEOFSUPPLY," +
+  "ISBATCHWISEON,GSTDETAILS.*,HSNDETAILS.*,LANGUAGENAME.LIST";
+const PARTY_FIELDS =
+  "NAME,ISSEZPARTY,GSTDETAILS.*,LEDMAILINGDETAILS.*,LEDGSTREGDETAILS.*,COUNTRYOFRESIDENCE";
 
 const BILL_TYPES = {
   new: "New Ref",
@@ -100,7 +131,6 @@ export class TallyClient extends TallyReader {
     options: { requestId: string },
   ): Promise<VoucherWriteResult> {
     const voucher = VoucherSchema.parse(input);
-    refuseInvoice(voucher);
     const remoteId = remoteIdFor(options.requestId);
     await this.requireDates(company, { from: voucher.date, to: voucher.date });
     // Looks only in the voucher's own month, so that posting stays quick.
@@ -110,14 +140,14 @@ export class TallyClient extends TallyReader {
     const existing = await find();
     if (existing) return written(existing, "This entry was already posted.", true);
 
-    const lines = await this.#checkLedgers(company, voucher.lines);
+    const { next, header } = await this.#prepare(company, voucher);
     const type = TYPE_NAMES[voucher.type];
     const result = await this.#import(
       "Vouchers",
       company,
       `<VOUCHER VCHTYPE="${type}" ACTION="Create" REMOTEID="${remoteId}" ` +
-        'OBJVIEW="Accounting Voucher View">' +
-        voucherBody({ ...voucher, lines }) +
+        `OBJVIEW="${viewOf(voucher.type)}">` +
+        voucherBody(next, header) +
         "</VOUCHER>",
     );
     if (result.exceptions > 0) {
@@ -136,7 +166,7 @@ export class TallyClient extends TallyReader {
     }
     const saved = await find();
     if (!saved) throw unconfirmed();
-    confirm(saved, { ...voucher, lines });
+    confirm(saved, next);
     return written(saved, "Posted to Tally.", false);
   }
 
@@ -148,7 +178,6 @@ export class TallyClient extends TallyReader {
     options: ChangeOptions = {},
   ): Promise<VoucherWriteResult> {
     const voucher = VoucherSchema.parse(input);
-    refuseInvoice(voucher);
     const current = await this.#current(company, tallyId, options);
     if (!current.voucher) {
       throw new TallyError(
@@ -160,11 +189,19 @@ export class TallyClient extends TallyReader {
     if (current.voucher.type !== voucher.type) {
       throw new TallyError("unsupported", "The voucher type of an entry cannot be changed.");
     }
+    // Tally keeps the stock lines when an alter sends none, so they cannot all be taken out.
+    if (!current.voucher.items !== !voucher.items) {
+      throw new TallyError(
+        "unsupported",
+        "An invoice cannot be changed between one with stock items and one without. Delete it " +
+          "and enter it again.",
+      );
+    }
     await this.requireDates(company, { from: voucher.date, to: voucher.date });
-    const lines = await this.#checkLedgers(company, voucher.lines, current.lines);
+    const prepared = await this.#prepare(company, voucher, current);
+    const { header } = prepared;
     const next: Voucher = {
-      ...voucher,
-      lines,
+      ...prepared.next,
       voucherNumber: voucher.voucherNumber || current.voucherNumber,
     };
     const byGuid = `$Guid = "${current.tallyId}"`;
@@ -172,12 +209,26 @@ export class TallyClient extends TallyReader {
     if (!original || original.detail.alterId !== current.alterId) {
       throw new TallyError("changed", "This entry was changed in Tally in the meantime.");
     }
-    const kept = keptLines(original, next);
+    const blocks = blocksOf(original.xml, current.voucher);
+    const partyChanged =
+      !!next.party && loose(next.party.ledger) !== loose(current.voucher.party?.ledger ?? "");
+    if (partyChanged && hasPartyDetails(original.xml)) {
+      throw new TallyError(
+        "unsupported",
+        "This invoice holds the address of its party, which would stay behind. Change the " +
+          "party in Tally, or delete the invoice and enter it again.",
+      );
+    }
+    const kept = keptLines(original.detail, blocks.ledgers, next);
+    const keptStock = keptItems(current.voucher.items, blocks.items, next.items);
+    // A changed party must not keep what was said about the old one.
+    const removed = current.voucher.referenceDate && !next.referenceDate;
     const result = await this.#import(
       "Vouchers",
       company,
-      `<VOUCHER ${byMasterId(current)} ACTION="Alter" OBJVIEW="Accounting Voucher View">` +
-        voucherBody(next, kept) +
+      `<VOUCHER ${byMasterId(current)} ACTION="Alter" OBJVIEW="${viewOf(next.type)}">` +
+        voucherBody(next, header, kept, keptStock) +
+        (removed ? "<REFERENCEDATE></REFERENCEDATE>" : "") +
         "</VOUCHER>",
     );
     if (result.created > 0) {
@@ -197,7 +248,7 @@ export class TallyClient extends TallyReader {
     if (!saved) throw unconfirmed();
     confirm(saved, next);
     const now = await this.findWithXml(company, monthOf(next.date), byGuid);
-    confirmKept(kept, now?.xml ?? "", saved);
+    confirmKept([...kept.values(), ...keptStock.values()], now?.xml ?? "", saved);
     return written(saved, "Changed in Tally.", false);
   }
 
@@ -279,37 +330,380 @@ export class TallyClient extends TallyReader {
     });
   }
 
-  // ---- stock items: not built yet ----
+  /**
+   * The voucher as it is to be sent, with Tally's own spelling of every name, and for an invoice
+   * what is said about its party. Refuses what Tally would take silently and record wrongly.
+   */
+  async #prepare(
+    company: string,
+    voucher: Voucher,
+    current?: VoucherDetail,
+  ): Promise<{ next: Voucher; header: string }> {
+    const present = current?.lines ?? [];
+    const lines = await this.#checkLedgers(company, voucher.lines, present);
+    if (!isInvoice(voucher.type) || !voucher.party) {
+      return { next: { ...voucher, lines }, header: "" };
+    }
+    let items = voucher.items;
+    if (items) {
+      const ledgers = await this.#checkLedgers(
+        company,
+        items.map((i) => ({ ledger: i.ledger, side: i.side, amountPaise: i.amountPaise })),
+        present,
+      );
+      items = items.map((item, at) => ({ ...item, ledger: ledgers[at]!.ledger }));
+      items = await this.#checkItems(company, items, current?.voucher?.items);
+    }
+    const wanted = voucher.party.ledger;
+    const own = lines.find((l) => loose(l.ledger) === loose(wanted));
+    const party: VoucherParty = { ...voucher.party, ledger: own?.ledger ?? wanted };
+    const next: Voucher = { ...voucher, lines, party, ...(items ? { items } : {}) };
 
-  /** An item in the shared form, with the GST details in force on `asOf` (default: today). */
-  getStockItem(_company: string, _name: string, _asOf?: string): Promise<StockItemDetail | null> {
-    return Promise.reject(notYet("Reading stock items"));
+    const used = ledgerPostings(next).map((p) => p.ledger);
+    const facts = await this.#partyFacts(company, party.ledger, used);
+    const before = current?.voucher?.party;
+    if (before && loose(before.ledger) === loose(party.ledger)) {
+      // Tally keeps what an alter leaves out.
+      return { next, header: partyXml(party) };
+    }
+    const sale = voucher.type === "sales" || voucher.type === "credit_note";
+    const state = party.state ?? facts.state;
+    const supply =
+      party.placeOfSupply ?? (sale ? state : (await this.companyTaxInfo(company)).state);
+    const filled = {
+      ...party,
+      ...(state ? { state } : {}),
+      ...(!party.gstin && facts.gstin ? { gstin: facts.gstin } : {}),
+      ...(!party.registrationType && facts.registrationType
+        ? { registrationType: facts.registrationType }
+        : {}),
+      ...(supply ? { placeOfSupply: supply } : {}),
+    };
+    const country = facts.country || (state ? "India" : "");
+    // On an alter to another party, empty values clear what was said about the old one.
+    const header = before
+      ? partyXml({
+          state: "",
+          gstin: "",
+          placeOfSupply: "",
+          ...filled,
+          country,
+        }) +
+        ["PARTYNAME", "PARTYMAILINGNAME", "BASICBASEPARTYNAME", "BASICBUYERNAME"]
+          .map((name) => tag(name, party.ledger))
+          .join("")
+      : partyXml({ ...filled, ...(country ? { country } : {}) });
+    return { next: { ...next, party: filled }, header };
   }
 
-  // Check existence first, both ways: Create on an existing name alters that item, and Alter on a
-  // missing one creates it. An alter replaces GSTDETAILS.LIST and HSNDETAILS.LIST as a whole, so
-  // read every dated record and send all of them back.
-  createStockItem(_company: string, _item: StockItem): Promise<StockItemWriteResult> {
-    return Promise.reject(notYet("Creating stock items"));
+  /** What the party ledger says, refusing supplies this app does not handle. */
+  async #partyFacts(
+    company: string,
+    party: string,
+    used: string[],
+  ): Promise<{
+    state?: string;
+    country?: string;
+    gstin?: string;
+    registrationType?: RegistrationType;
+  }> {
+    const ledgers = await this.ledgers(company);
+    const ids = [party, ...used].flatMap((name) => findLedger(ledgers, name)?.masterId ?? []);
+    const { nodes, raw } = await this.masters(
+      company,
+      "Ledger",
+      "LEDGER",
+      PARTY_FIELDS,
+      [...new Set(ids)].map((id) => `$MasterID = ${id}`).join(" OR "),
+    );
+    const date = today();
+    let found: XmlNode | undefined;
+    let xml = "";
+    nodes.forEach((node, at) => {
+      if (gstOfMaster(raw[at] ?? "", date).reverseCharge) {
+        throw new TallyError(
+          "unsupported",
+          `The ledger ${quoted(masterName(node))} is under reverse charge, which is not ` +
+            "supported yet. Enter this invoice in Tally.",
+        );
+      }
+      if (masterName(node) === party) {
+        found = node;
+        xml = raw[at] ?? "";
+      }
+    });
+    const mailing = recordOn(rawRecords(xml, "LEDMAILINGDETAILS.LIST"), date)?.node;
+    const registration = recordOn(rawRecords(xml, "LEDGSTREGDETAILS.LIST"), date)?.node;
+    const type = childText(registration, "GSTREGISTRATIONTYPE");
+    const country = childText(mailing, "COUNTRY") || childText(found, "COUNTRYOFRESIDENCE");
+    if (country !== "" && country !== "India") {
+      throw new TallyError(
+        "unsupported",
+        `${quoted(party)} is outside India. Exports and imports are not supported yet.`,
+      );
+    }
+    if (childText(found, "ISSEZPARTY") === "Yes" || /SEZ/i.test(type)) {
+      throw new TallyError(
+        "unsupported",
+        `${quoted(party)} is in a special economic zone, which is not supported yet.`,
+      );
+    }
+    const state = childText(mailing, "STATE");
+    const gstin = childText(registration, "GSTIN");
+    const registrationType = registrationTypeOf(type);
+    return {
+      ...(state ? { state } : {}),
+      ...(country ? { country } : {}),
+      ...(gstin ? { gstin } : {}),
+      ...(registrationType ? { registrationType } : {}),
+    };
+  }
+
+  /** New and changed stock lines only: the others go back to Tally as it wrote them. */
+  async #checkItems(
+    company: string,
+    items: VoucherItem[],
+    before: readonly VoucherItem[] | undefined,
+  ): Promise<VoucherItem[]> {
+    const kept = matchItems(before ?? [], items);
+    if (kept.size === items.length) return items;
+    const about = await this.companyTaxInfo(company);
+    const refuse = (message: string): TallyError => new TallyError("unsupported", message);
+    if (!about.inventory) throw refuse("Inventory is not turned on for this company in Tally.");
+    if (about.godowns) {
+      throw refuse("This company uses more than one godown, which is not supported yet.");
+    }
+    const all = await this.stockItems(company);
+    const units = await this.units(company);
+    const found = items.map((item, at) => {
+      if (kept.has(at)) return undefined;
+      const known = findStockItem(all, item.item);
+      if (!known) throw unknownStockItem(item.item, all);
+      return known;
+    });
+    const ids = found.flatMap((item) => item?.masterId ?? []);
+    const { nodes, raw } = await this.masters(
+      company,
+      "StockItem",
+      "STOCKITEM",
+      STOCK_ITEM_DETAIL_FIELDS,
+      [...new Set(ids)].map((id) => `$MasterID = ${id}`).join(" OR "),
+    );
+    return items.map((item, at) => {
+      const known = found[at];
+      if (!known) return item;
+      const name = quoted(known.name);
+      const index = nodes.findIndex((n) => masterName(n) === known.name);
+      if (childText(nodes[index], "ISBATCHWISEON") === "Yes") {
+        throw refuse(`${name} is kept in batches, which are not supported yet.`);
+      }
+      if (gstOfMaster(raw[index] ?? "", today()).reverseCharge) {
+        throw refuse(`${name} is under reverse charge, which is not supported yet.`);
+      }
+      // Tally silently drops the quantity in a unit it does not know.
+      const unit = units.find((u) => loose(u.name) === loose(item.unit));
+      if (!unit) throw new TallyError("not_found", `There is no unit ${quoted(item.unit)}.`);
+      if (unit.compound) throw refuse("Compound units are not supported yet.");
+      if (loose(unit.name) !== loose(known.unit)) {
+        throw new TallyError(
+          "invalid",
+          known.unit === ""
+            ? `${name} has no unit in Tally. Set one there first.`
+            : `${name} is counted in ${known.unit}, not ${unit.name}.`,
+        );
+      }
+      // Tally rounds these without a word, which the amount would then not match.
+      if (places(item.quantity) > unit.decimalPlaces) {
+        throw new TallyError(
+          "invalid",
+          `${unit.name} takes at most ${unit.decimalPlaces} decimal places in a quantity.`,
+        );
+      }
+      if (places(item.rate) > 2 || places(item.discountPercent ?? "0") > 2) {
+        throw new TallyError("invalid", "Give a rate and a discount with at most 2 decimals.");
+      }
+      return { ...item, item: known.name, unit: unit.name };
+    });
+  }
+
+  // ---- stock items ----
+
+  /** An item in the shared form, with the GST details in force on `asOf` (default: today). */
+  async getStockItem(
+    company: string,
+    name: string,
+    asOf?: string,
+  ): Promise<StockItemDetail | null> {
+    const info = findStockItem(await this.stockItems(company), name);
+    if (!info) return null;
+    const found = await this.#stockItemNode(company, info.masterId);
+    if (!found) return null;
+    const date = asOf === undefined ? today() : compactDate(asOf);
+    return { ...info, ...stockItemOf(found.node, found.raw, date) };
+  }
+
+  async #stockItemNode(
+    company: string,
+    masterId: number,
+  ): Promise<{ node: XmlNode; raw: string } | null> {
+    const { nodes, raw } = await this.masters(
+      company,
+      "StockItem",
+      "STOCKITEM",
+      STOCK_ITEM_DETAIL_FIELDS,
+      `$MasterID = ${masterId}`,
+    );
+    return nodes[0] ? { node: nodes[0], raw: raw[0] ?? "" } : null;
+  }
+
+  async createStockItem(company: string, input: StockItem): Promise<StockItemWriteResult> {
+    const parsed = StockItemSchema.parse(input);
+    const booksFrom = (await this.requireCompany(company)).booksFrom;
+    const items = await this.stockItems(company);
+    // Tally would silently change an existing item of the same name.
+    const existing = findStockItem(items, parsed.name);
+    if (existing) {
+      throw new TallyError(
+        "already_exists",
+        `The stock item ${quoted(existing.name)} already exists.`,
+      );
+    }
+    const item = await this.#checkStockMasters(company, parsed);
+    const result = await this.#import(
+      "All Masters",
+      company,
+      stockItemXml({ action: "Create", name: item.name, item, booksFrom }),
+    );
+    // Tally keeps a failed master in its import exceptions.
+    if (result.exceptions > 0) await this.#removeStockItem(company, item.name);
+    if (result.errors + result.exceptions > 0 || result.created !== 1) throw rejected(result);
+    return this.#savedStockItem(company, item, "Stock item created in Tally.");
   }
 
   /** `changes` as for `alterLedger`: what is left out is kept. `name` is the present one. */
-  alterStockItem(
-    _company: string,
-    _name: string,
-    _changes: StockItem,
-    _options: ChangeOptions = {},
+  async alterStockItem(
+    company: string,
+    name: string,
+    changes: StockItem,
+    options: ChangeOptions = {},
   ): Promise<StockItemWriteResult> {
-    return Promise.reject(notYet("Changing stock items"));
+    const parsed = StockItemSchema.parse(changes);
+    const booksFrom = (await this.requireCompany(company)).booksFrom;
+    const items = await this.stockItems(company);
+    // Altering an item that is not there would create it.
+    const current = findStockItem(items, name);
+    if (!current) throw unknownStockItem(name, items);
+    checkUnchanged(current.alterId, options);
+    const clash = findStockItem(items, parsed.name);
+    if (clash && clash.masterId !== current.masterId) {
+      throw new TallyError(
+        "already_exists",
+        `The stock item ${quoted(clash.name)} already exists.`,
+      );
+    }
+    const item = await this.#checkStockMasters(company, parsed);
+    const found = await this.#stockItemNode(company, current.masterId);
+    if (!found) throw new TallyError("changed", "This item was changed in Tally in the meantime.");
+    const held = stockItemOf(found.node, found.raw, today());
+    if (item.opening && held.unsupported.includes("batches")) {
+      throw new TallyError("unsupported", "Change the opening stock of a batch item in Tally.");
+    }
+    const result = await this.#import(
+      "All Masters",
+      company,
+      stockItemXml({
+        action: "Alter",
+        name: current.name,
+        item,
+        booksFrom,
+        existing: found.raw,
+        current: held.item,
+        aliases: current.aliases,
+      }),
+    );
+    if (result.errors + result.exceptions > 0 || result.altered !== 1) throw rejected(result);
+    return this.#savedStockItem(company, item, "Stock item changed in Tally.");
   }
 
-  // Send NAME.LIST inside the delete: an empty delete of a master is what stopped Tally.
-  deleteStockItem(
-    _company: string,
-    _name: string,
-    _options: ChangeOptions = {},
+  async deleteStockItem(
+    company: string,
+    name: string,
+    options: ChangeOptions = {},
   ): Promise<WriteResult> {
-    return Promise.reject(notYet("Deleting stock items"));
+    const items = await this.stockItems(company);
+    const current = findStockItem(items, name);
+    if (!current) throw unknownStockItem(name, items);
+    checkUnchanged(current.alterId, options);
+    const result = await this.#removeStockItem(company, current.name);
+    if (result.errors + result.exceptions > 0 || result.deleted !== 1) {
+      throw new TallyError(
+        "rejected",
+        `Tally would not delete ${quoted(current.name)}: ${result.message || "no reason given"} ` +
+          "An item used in entries cannot be deleted.",
+      );
+    }
+    if (findStockItem(await this.stockItems(company), current.name)) throw unconfirmed();
+    const { tallyId, masterId, alterId } = current;
+    return {
+      ok: true,
+      message: "Stock item deleted from Tally.",
+      tallyId,
+      masterId,
+      alterId,
+      alreadyPosted: false,
+    };
+  }
+
+  /** A master Delete without its NAME.LIST stopped Tally in testing. Never send one without. */
+  #removeStockItem(company: string, name: string): Promise<ImportResult> {
+    return this.#import(
+      "All Masters",
+      company,
+      `<STOCKITEM NAME="${escapeXml(name)}" ACTION="Delete">` +
+        `<NAME.LIST>${tag("NAME", name)}</NAME.LIST></STOCKITEM>`,
+    );
+  }
+
+  /** The group and unit named must exist: Tally's answer to a missing one is an exception. */
+  async #checkStockMasters(company: string, item: StockItem): Promise<StockItem> {
+    let { group, unit } = item;
+    if (group !== undefined) {
+      const found = (await this.stockGroups(company)).find((g) => loose(g.name) === loose(group!));
+      if (!found) throw new TallyError("not_found", `There is no stock group ${quoted(group)}.`);
+      group = found.name;
+    }
+    if (unit !== undefined) {
+      const found = (await this.units(company)).find((u) => loose(u.name) === loose(unit!));
+      if (!found) throw new TallyError("not_found", `There is no unit ${quoted(unit)}.`);
+      if (found.compound) throw new TallyError("unsupported", "Compound units are not supported.");
+      unit = found.name;
+    }
+    return { ...item, ...(group ? { group } : {}), ...(unit ? { unit } : {}) };
+  }
+
+  async #savedStockItem(
+    company: string,
+    sent: StockItem,
+    message: string,
+  ): Promise<StockItemWriteResult> {
+    const from = sent.gstFrom;
+    const saved = await this.getStockItem(
+      company,
+      sent.name,
+      from && compactDate(from) > today() ? from : undefined,
+    );
+    if (!saved) throw unconfirmed();
+    confirmStockItem(saved, sent);
+    const { tallyId, masterId, alterId } = saved;
+    return {
+      ok: true,
+      message,
+      name: saved.name,
+      tallyId,
+      masterId,
+      alterId,
+      alreadyPosted: false,
+    };
   }
 
   // ---- ledgers ----
@@ -525,32 +919,58 @@ function byMasterId(v: { date: string; masterId: number; voucherTypeName: string
 
 const ENTRY_XML = /<ALLLEDGERENTRIES\.LIST>[\s\S]*?<\/ALLLEDGERENTRIES\.LIST>/g;
 
+interface Blocks {
+  /** The ledger lines as Tally wrote them, in the order of `voucher.lines`. */
+  ledgers: string[];
+  /** The stock lines, in the order of `voucher.items`. */
+  items: string[];
+}
+
+function blocksOf(xml: string, voucher: Voucher): Blocks {
+  if (!isInvoice(voucher.type)) {
+    const ledgers = (xml.match(ENTRY_XML) ?? []).filter((block) => block.includes("<LEDGERNAME"));
+    return { ledgers, items: [] };
+  }
+  const entry = rawElements(xml.slice(xml.indexOf("<COLLECTION")), "VOUCHER")[0] ?? "";
+  const parts = rawChildren(entry);
+  const of = (name: string, holding: string): string[] =>
+    parts.filter((p) => p.name === name && p.xml.includes(holding)).map((p) => p.xml);
+  return {
+    ledgers: of("LEDGERENTRIES.LIST", "<LEDGERNAME"),
+    items: of("ALLINVENTORYENTRIES.LIST", "<STOCKITEMNAME"),
+  };
+}
+
+/** Header values naming the party's address, which an alter does not send. */
+const hasPartyDetails = (xml: string): boolean =>
+  /<(BASICBUYERADDRESS|ADDRESS|CONSIGNEEMAILINGNAME)[ >]/.test(
+    xml.slice(xml.indexOf("<COLLECTION")),
+  );
+
 /**
  * The lines of `next` that are unchanged, as Tally wrote them, by their place in `next`. Sending
  * those back keeps what this package cannot express. Throws if a locked line would not be among
  * them.
  */
-function keptLines(
-  original: { detail: VoucherDetail; xml: string },
-  next: Voucher,
-): Map<number, string> {
-  const { detail, xml } = original;
-  const blocks = (xml.match(ENTRY_XML) ?? []).filter((block) => block.includes("<LEDGERNAME"));
+function keptLines(detail: VoucherDetail, blocks: string[], next: Voucher): Map<number, string> {
   const { kept, problems } = matchLines(detail, next);
   const sent = new Map<number, string>();
-  if (blocks.length === detail.lines.length) {
-    const ledgers = new Set(next.lines.map((l) => l.ledger.toLowerCase()));
+  const count = detail.voucher?.lines.length ?? detail.lines.length;
+  const complete = blocks.length === count;
+  if (complete) {
+    const ledgers = new Set(ledgerPostings(next).map((l) => l.ledger.toLowerCase()));
     for (const [to, from] of kept) {
+      const block = blocks[from];
+      if (block === undefined) continue;
       // A line naming a party that has left the voucher is rebuilt instead.
-      const party = /<BANKPARTYNAME>([^<]+)</.exec(blocks[from]!)?.[1];
-      if (!party || ledgers.has(decodeXml(party).toLowerCase())) sent.set(to, blocks[from]!);
+      const party = /<BANKPARTYNAME>([^<]+)</.exec(block)?.[1];
+      if (!party || ledgers.has(decodeXml(party).toLowerCase())) sent.set(to, block);
     }
   }
   // Without the XML of the lines, nothing locked can be kept.
-  const [first] =
-    blocks.length === detail.lines.length
-      ? problems
-      : detail.lockedLines.map((l) => ({ ...l, problem: "changed" as const }));
+  const [first] = complete
+    ? problems
+    : detail.lockedLines.map((l) => ({ ...l, problem: "changed" as const }));
   if (first) throw new TallyError("unsupported", lockedMessage(first));
   // Should the two checks above ever disagree, refuse rather than rebuild a locked line.
   const sentFrom = new Set([...sent.keys()].map((to) => kept.get(to)));
@@ -561,14 +981,50 @@ function keptLines(
   return sent;
 }
 
-/** Every value in a line sent back must still be there. */
-function confirmKept(kept: Map<number, string>, xml: string, saved: VoucherDetail): void {
-  const values = (block: string): string[] =>
-    [...block.matchAll(/<([A-Z0-9.]+)[^<>/]*>([^<]*[^<\s][^<]*)</g)].map(
-      (m) => `${m[1]}=${m[2]!.trim()}`,
+const TYPED_GST = /<(GSTRATEINFERAPPLICABILITY|GSTHSNINFERAPPLICABILITY)[^>]*>([^<]*)</g;
+
+/** As `keptLines`, for stock lines. One with GST details typed by hand must stay as it is. */
+function keptItems(
+  before: readonly VoucherItem[] | undefined,
+  blocks: string[],
+  next: readonly VoucherItem[] | undefined,
+): Map<number, string> {
+  const sent = new Map<number, string>();
+  if (!before || !next) return sent;
+  const complete = blocks.length === before.length;
+  if (complete) {
+    for (const [to, from] of matchItems(before, next)) sent.set(to, blocks[from]!);
+  }
+  const used = new Set(sent.values());
+  const lost = blocks.find(
+    (block) =>
+      !used.has(block) &&
+      [...block.matchAll(TYPED_GST)].some((m) => m[2]!.trim() !== AS_PER_MASTERS),
+  );
+  if (lost) {
+    const name = decodeXml(/<STOCKITEMNAME>([^<]*)</.exec(lost)?.[1] ?? "");
+    throw new TallyError(
+      "unsupported",
+      `The ${quoted(name)} stock line has GST details typed by hand, which would be lost. Leave ` +
+        "that line as it is, or make this change in Tally.",
     );
-  const held = (xml.match(ENTRY_XML) ?? []).map((block) => new Set(values(block)));
-  for (const block of kept.values()) {
+  }
+  return sent;
+}
+
+/** Every value in a line sent back must still be there. */
+function confirmKept(kept: string[], xml: string, saved: VoucherDetail): void {
+  // Tally gives these anew on every save.
+  const own = new Set(["BATCHID", "BILLID"]);
+  const values = (block: string): string[] =>
+    [...block.matchAll(/<([A-Z0-9.]+)[^<>/]*>([^<]*[^<\s][^<]*)</g)]
+      .filter((m) => !own.has(m[1]!))
+      .map((m) => `${m[1]}=${m[2]!.trim()}`);
+  const collection = xml.slice(xml.indexOf("<COLLECTION"));
+  const held = ["ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST", "ALLINVENTORYENTRIES.LIST"].flatMap(
+    (name) => rawElements(collection, name).map((block) => new Set(values(block))),
+  );
+  for (const block of kept) {
     const wanted = values(block);
     const at = held.findIndex((line) => wanted.every((v) => line.has(v)));
     if (at < 0) {
@@ -584,9 +1040,18 @@ function confirmKept(kept: Map<number, string>, xml: string, saved: VoucherDetai
   }
 }
 
-function voucherBody(voucher: Voucher, kept: Map<number, string> = new Map()): string {
+/** `header` is what an invoice says about its party. */
+function voucherBody(
+  voucher: Voucher,
+  header: string,
+  kept: Map<number, string> = new Map(),
+  keptStock: Map<number, string> = new Map(),
+): string {
   const date = compactDate(voucher.date);
   const type = TYPE_NAMES[voucher.type];
+  const invoice = isInvoice(voucher.type);
+  const party = loose(voucher.party?.ledger ?? "");
+  const list = invoice ? "LEDGERENTRIES.LIST" : "ALLLEDGERENTRIES.LIST";
   const lines = voucher.lines.map((line, at) => {
     const original = kept.get(at);
     if (original !== undefined) return original;
@@ -620,15 +1085,22 @@ function voucherBody(voucher: Voucher, kept: Map<number, string> = new Map()): s
         "</BILLALLOCATIONS.LIST>",
     );
     return (
-      "<ALLLEDGERENTRIES.LIST>" +
+      `<${list}>` +
       tag("LEDGERNAME", line.ledger) +
       tag("ISDEEMEDPOSITIVE", line.side === "debit" ? "Yes" : "No") +
+      (invoice && loose(line.ledger) === party ? tag("ISPARTYLEDGER", "Yes") : "") +
       tag("AMOUNT", amount) +
       bank +
       bills.join("") +
-      "</ALLLEDGERENTRIES.LIST>"
+      `</${list}>`
     );
   });
+  // Tally's invoice view takes the first ledger line for the party.
+  const ofParty = (at: number): number => (loose(voucher.lines[at]!.ledger) === party ? 0 : 1);
+  const ordered = invoice
+    ? [...lines.keys()].toSorted((a, b) => ofParty(a) - ofParty(b)).map((at) => lines[at]!)
+    : lines;
+  const stock = (voucher.items ?? []).map((item, at) => keptStock.get(at) ?? stockEntryXml(item));
   return (
     tag("DATE", date) +
     // Otherwise Tally keeps the old effective date when an alter moves the entry.
@@ -638,8 +1110,14 @@ function voucherBody(voucher: Voucher, kept: Map<number, string> = new Map()): s
     // Sent even when empty, so an alter can clear them.
     tag("NARRATION", voucher.narration ?? "") +
     tag("REFERENCE", voucher.reference ?? "") +
-    tag("PERSISTEDVIEW", "Accounting Voucher View") +
-    lines.join("")
+    (voucher.referenceDate ? tag("REFERENCEDATE", compactDate(voucher.referenceDate)) : "") +
+    // An invoice without stock lines is refused, with no reason, unless its view is named.
+    tag("PERSISTEDVIEW", viewOf(voucher.type)) +
+    (invoice
+      ? tag("ISINVOICE", "Yes") + tag("PARTYLEDGERNAME", voucher.party?.ledger ?? "") + header
+      : "") +
+    stock.join("") +
+    ordered.join("")
   );
 }
 
@@ -867,8 +1345,15 @@ function confirm(saved: VoucherDetail, wanted: Voucher): void {
     differs.push("the voucher number");
   }
 
+  if (isInvoice(wanted.type)) confirmInvoice(saved, wanted, differs);
+
   const left = [...saved.lines];
-  for (const line of wanted.lines) {
+  // The item ledgers of stock lines are postings too.
+  const postings: VoucherLine[] = [
+    ...wanted.lines,
+    ...ledgerPostings({ lines: [], items: wanted.items }),
+  ];
+  for (const line of postings) {
     const same = left.filter(
       (l) => l.ledger === line.ledger && l.side === line.side && l.amountPaise === line.amountPaise,
     );
@@ -917,4 +1402,85 @@ function confirm(saved: VoucherDetail, wanted: Voucher): void {
     true,
     { voucherTypeName: saved.voucherTypeName, date: saved.date, masterId: saved.masterId },
   );
+}
+
+/** What an invoice holds besides its ledger lines. */
+function confirmInvoice(saved: VoucherDetail, wanted: Voucher, differs: string[]): void {
+  const held = saved.voucher;
+  if (!held) {
+    differs.push(...saved.unsupported);
+    return;
+  }
+  const items = wanted.items ?? [];
+  const same = matchItems(held.items ?? [], items).size;
+  if (same !== items.length || (held.items?.length ?? 0) !== items.length) {
+    differs.push("the stock lines");
+  }
+  if (loose(held.party?.ledger ?? "") !== loose(wanted.party?.ledger ?? "")) {
+    differs.push("the party");
+  }
+  for (const [field, what] of [
+    ["state", "the party's state"],
+    ["gstin", "the party's GSTIN"],
+    ["placeOfSupply", "the place of supply"],
+  ] as const) {
+    const sent = wanted.party?.[field];
+    if (sent && loose(held.party?.[field] ?? "") !== loose(sent)) differs.push(what);
+  }
+  if ((held.referenceDate ?? "") !== (wanted.referenceDate ?? "")) {
+    differs.push("the reference date");
+  }
+}
+
+function confirmStockItem(saved: StockItemDetail, sent: StockItem): void {
+  const held = saved.item;
+  const differs: string[] = [];
+  if (held.name !== sent.name) differs.push("name");
+  for (const [field, what] of [
+    ["group", "stock group"],
+    ["unit", "unit"],
+    ["supplyType", "type of supply"],
+    ["hsn", "HSN code"],
+    ["hsnDescription", "HSN description"],
+    ["taxability", "taxability"],
+    ["gstRate", "GST rate"],
+  ] as const) {
+    // A zero rate of what is not taxable is not held as a rate.
+    if (field === "gstRate" && (sent.taxability ?? "taxable") !== "taxable") continue;
+    if (sent[field] && loose(held[field] ?? "") !== loose(sent[field])) differs.push(what);
+  }
+  const opening = sent.opening;
+  if (
+    opening &&
+    (held.opening?.quantity !== opening.quantity ||
+      held.opening.valuePaise !== opening.valuePaise ||
+      (opening.rate !== undefined && held.opening.rate !== opening.rate))
+  ) {
+    differs.push("opening stock");
+  }
+  if (differs.length === 0) return;
+  throw new TallyError(
+    "tally_exception",
+    `Tally saved the stock item ${quoted(sent.name)} differently from what was asked ` +
+      `(${differs.join(", ")}). Check it in Tally.`,
+    true,
+  );
+}
+
+const loose = (name: string): string => name.trim().toLowerCase();
+
+const places = (decimal: string): number => decimal.split(".")[1]?.length ?? 0;
+
+/** A stock item by name or alias, ignoring capitals. */
+function findStockItem(items: readonly StockItemInfo[], name: string): StockItemInfo | undefined {
+  return (
+    items.find((i) => loose(i.name) === loose(name)) ??
+    items.find((i) => i.aliases.some((a) => loose(a) === loose(name)))
+  );
+}
+
+function unknownStockItem(name: string, items: readonly StockItemInfo[]): TallyError {
+  const near = rank(name, items, (i) => [i.name, ...i.aliases], 3).map((r) => quoted(r.item.name));
+  const hint = near.length > 0 ? ` Did you mean ${near.join(" or ")}?` : "";
+  return new TallyError("not_found", `There is no stock item ${quoted(name)}.${hint}`);
 }
