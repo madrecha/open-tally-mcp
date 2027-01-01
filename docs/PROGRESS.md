@@ -7,7 +7,7 @@ This file only tracks where the work stands.
 
 State at the last update of this file; `git log` shows what came after.
 
-**Done and on GitHub up to `d2affde`**
+**Done and on GitHub** (Beta 1 was built from `d2affde`)
 - All work of the first night, the Connect and updates screens, the installer, the logo and the icon near the clock.
 - First try-out of everything together on 1 January 2027: the installed EXE, OpenCode with DeepSeek Flash 4.1 and the
   real Tally, in the test company. Every figure checked matched. Faults found were fixed. See `connect-notes.md`.
@@ -31,6 +31,9 @@ and that it also works on another PC with a licensed TallyPrime.
 - Done: links to Jamku PMS and Jamku Portal on the web page and README.
 - Done: Windows notification when Tally disconnects (issue #2). The owner chose a check every 30 seconds. The owner saw the popup from a trial script. Clicking it, and the
   installed app noticing a closed Tally, have not been tried.
+- Open, raised with the owner: emptying address, state, country, pincode or GSTIN in the web page does not remove the
+  value from Tally (already so in `0.1.0`). Test how Tally takes an empty value in the dated records before fixing.
+- `0.2.0` is not released: `package.json` is still `0.1.0`.
 
 **Beta 2:** GST sales and purchase, stock items, and our skill served through the MCP Skills extension (SEP-2640).
 
