@@ -27,15 +27,13 @@ import {
   TallyError,
   type LedgerInfo,
   type ReadOptions,
-  type StockItemDetail,
   type TallyClient,
-  type UnitInfo,
   type VoucherDetail,
   type VoucherSummary,
 } from "@otm/tally";
 
 import type { OwnLedgers } from "../store/own.ts";
-import { checkItems, checkNumber, checkParty, checkTax, fillParty } from "./invoice.ts";
+import { checkExport, checkItems, checkNumber, checkTax, preview } from "./invoice.ts";
 import {
   comparedAs,
   error,
@@ -138,16 +136,6 @@ async function inspectVoucher(
         ),
       );
     }
-    // Tally keeps the stock lines when an alter sends none.
-    if (after && isInvoice(after.type) && !after.items !== !current.voucher.items) {
-      return refuse(
-        error(
-          "An invoice cannot be changed between one with stock items and one without. Delete it " +
-            "and enter it again.",
-          "items",
-        ),
-      );
-    }
     if (settings.editScope === "own" && !current.remoteId.startsWith("otm-")) {
       return refuse(error(OWN_ONLY));
     }
@@ -176,22 +164,11 @@ async function inspectVoucher(
     const checked = checkLines(ledgers, after.lines, current?.lines ?? [], as);
     messages.push(...checked.messages);
     after = { ...after, lines: checked.lines };
-    let units: UnitInfo[] = [];
-    let stockItems = new Map<string, StockItemDetail>();
     if (after.items) {
       const own = checkLines(ledgers, after.items, current?.lines ?? [], as, "items");
       messages.push(...own.messages);
-      const stock = await checkItems(
-        client,
-        company,
-        own.lines,
-        current?.voucher?.items ?? [],
-        as,
-        after.date,
-      );
+      const stock = await checkItems(client, company, own.lines, current?.voucher?.items ?? [], as);
       messages.push(...stock.messages);
-      units = stock.units;
-      stockItems = stock.details;
       after = { ...after, items: stock.items };
     }
     if (after.party) {
@@ -204,26 +181,23 @@ async function inspectVoucher(
       };
     }
     if (current) messages.push(...checkLocked(current, after));
-    if (after.party && isInvoice(after.type) && !hasErrors(messages)) {
-      let party = after.party!;
-      // Filled when the party is new to the entry; otherwise what is there stays.
-      const before = current?.voucher?.party?.ledger;
-      if (before === undefined || loose(before) !== loose(party.ledger)) {
-        party = await fillParty(client, company, after.type, party);
-        after = { ...after, party };
-      }
-      messages.push(...(await checkParty(client, company, party)));
+    if (after.party && isInvoice(after.type)) {
+      messages.push(...checkExport(after.party));
       if (!hasErrors(messages)) {
-        messages.push(...(await checkTax(client, company, after, units, stockItems)));
-        if (after.voucherNumber !== number) {
-          messages.push(...(await checkNumber(client, company, after, current?.tallyId)));
-        }
+        const written = await preview(client, company, after, current);
+        messages.push(...written.messages);
+        after = written.voucher;
       }
+      if (!hasErrors(messages)) messages.push(...(await checkTax(client, company, after)));
     }
     if (!hasErrors(messages)) {
       const found = await duplicates(client, company, after, current?.tallyId);
       duplicate = found.length > 0;
       messages.push(...found);
+      // Last: a slow search must not be in the way of the other checks.
+      if (after.voucherNumber !== number) {
+        messages.push(...(await checkNumber(client, company, after, current?.tallyId)));
+      }
     }
   }
   return {

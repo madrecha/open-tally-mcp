@@ -10,8 +10,6 @@ import {
   formatMoney,
   isInvoice,
   quoted,
-  RegistrationTypeSchema,
-  GstinSchema,
   type GstFacts,
   type InvoiceType,
   type ValidationMessage,
@@ -58,28 +56,20 @@ function checkAmount(item: VoucherItem, index: number): ValidationMessage | null
   );
 }
 
-const places = (decimal: string): number => decimal.split(".")[1]?.length ?? 0;
-
-/** Item, unit and amount of each stock line, with Tally's own spelling put in. */
+/**
+ * What is said here about stock lines: names, that the unit is the item's, and quantity x rate.
+ * All at once. Everything else is the Tally client's to refuse, in `previewVoucher`.
+ */
 export async function checkItems(
   client: TallyClient,
   company: string,
   items: readonly VoucherItem[],
   before: readonly VoucherItem[],
   as: (name: string) => string,
-  date: string,
-): Promise<{
-  items: VoucherItem[];
-  units: UnitInfo[];
-  details: Map<string, StockItemDetail>;
-  messages: ValidationMessage[];
-}> {
-  const about = await client.companyTaxInfo(company);
+): Promise<{ items: VoucherItem[]; messages: ValidationMessage[] }> {
   const stock = await client.stockItems(company);
   const units = await client.units(company);
   const messages: ValidationMessage[] = [];
-  /** By the item's name in Tally. */
-  const details = new Map<string, StockItemDetail>();
   const checked: VoucherItem[] = [];
   for (const [index, item] of items.entries()) {
     const field = (name: string): string => `items.${index}.${name}`;
@@ -87,8 +77,6 @@ export async function checkItems(
     const found = matchName(stock, item.item);
     if (found) out.item = found.name.trim();
     else messages.push(error(unknownName("stock item", stock, item.item, as), field("item")));
-    // Lines the same in every value go back to Tally as they are, and are not checked again.
-    const changed = (): boolean => !matchItems(before, [...checked, out]).has(checked.length);
     const unit = matchName(
       units.map((u) => ({ ...u, aliases: u.formalName ? [u.formalName] : [] })),
       item.unit,
@@ -97,16 +85,7 @@ export async function checkItems(
       messages.push(error(unknownName("unit", units, item.unit, as), field("unit")));
     } else {
       out.unit = unit.name;
-      if (unit.compound) {
-        messages.push(
-          error(
-            `${quoted(unit.name)} is a compound unit, which cannot be entered here. Use a simple ` +
-              "unit, or enter this in Tally.",
-            field("unit"),
-          ),
-        );
-      } else if (found?.unit && loose(found.unit) !== loose(unit.name)) {
-        // Tally drops or misreads a quantity in a unit that is not the item's.
+      if (found?.unit && !unit.compound && loose(found.unit) !== loose(unit.name)) {
         messages.push(
           error(
             `${quoted(found.name)} is kept in ${quoted(found.unit)}, not ${quoted(unit.name)}. Give ` +
@@ -116,121 +95,61 @@ export async function checkItems(
         );
       }
     }
-    const isNew = changed();
-    if (isNew) {
+    // Lines the same in every value go back to Tally as they are, and are not checked again.
+    if (!matchItems(before, [...checked, out]).has(checked.length)) {
       const wrong = checkAmount(out, index);
       if (wrong) messages.push(wrong);
-      // The Tally client refuses these when posting; said now, before anyone approves.
-      if (!about.inventory || about.godowns) {
-        messages.push(
-          error(
-            about.inventory
-              ? "This company uses more than one godown, which is not supported yet. Enter this in Tally."
-              : "Inventory is not turned on for this company in Tally.",
-            "items",
-          ),
-        );
-      }
-      if (unit && !unit.compound && found) {
-        if (!found.unit) {
-          messages.push(
-            error(
-              `${quoted(found.name)} has no unit in Tally. Set one there first.`,
-              field("unit"),
-            ),
-          );
-        }
-        if (places(out.quantity) > unit.decimalPlaces) {
-          messages.push(
-            error(
-              `${unit.name} takes at most ${unit.decimalPlaces} decimal places in a quantity.`,
-              field("quantity"),
-            ),
-          );
-        }
-      }
-      if (places(out.rate) > 2 || places(out.discountPercent ?? "0") > 2) {
-        messages.push(error("Give a rate and a discount with at most 2 decimals.", field("rate")));
-      }
-    }
-    if (found) {
-      const detail = details.get(out.item) ?? (await client.getStockItem(company, out.item, date));
-      if (detail) details.set(out.item, detail);
-      const no = detail?.unsupported.filter((u) => u === "batches" || u === "reverse charge");
-      if (no && no.length > 0 && isNew) {
-        messages.push(
-          error(
-            `${quoted(out.item)} uses ${no.join(" and ")}, which cannot be entered here. Enter ` +
-              "this in Tally.",
-            field("item"),
-          ),
-        );
-      }
     }
     checked.push(out);
   }
-  return { items: checked, units, details, messages };
+  return { items: checked, messages };
 }
 
-/** What is not handled: exports and SEZ. Read from the party ledger and what the voucher says. */
-export async function checkParty(
-  client: TallyClient,
-  company: string,
-  party: VoucherParty,
-): Promise<ValidationMessage[]> {
-  const found = await client.getLedger(company, party.ledger);
-  const country = found?.ledger.country?.trim();
-  const messages: ValidationMessage[] = [];
-  const outside = /outside india|overseas/i.test(
-    `${party.placeOfSupply ?? ""} ${party.state ?? ""}`,
-  );
-  if (outside || (country && loose(country) !== "india")) {
-    messages.push(
-      error("This looks like an export, which cannot be entered here. Enter it in Tally.", "party"),
-    );
-  }
-  // A registration type we cannot read is one such as SEZ.
-  if (found?.unsupported.includes("GST registration type")) {
-    messages.push(
-      error(
-        `The GST registration type of ${quoted(party.ledger)} (for example SEZ) cannot be ` +
-          "handled here. Enter the invoice in Tally.",
-        "party",
-      ),
-    );
-  }
-  return messages;
+/** The client knows an export by the party's country; the voucher can say it too. */
+export function checkExport(party: VoucherParty): ValidationMessage[] {
+  const said = `${party.placeOfSupply ?? ""} ${party.state ?? ""}`;
+  return /outside india|overseas/i.test(said)
+    ? [
+        error(
+          "This looks like an export, which cannot be entered here. Enter it in Tally.",
+          "party",
+        ),
+      ]
+    : [];
 }
 
-const valid = <T>(schema: { safeParse(v: unknown): { success: boolean; data?: T } }, v: unknown) =>
-  v === undefined || v === "" ? undefined : schema.safeParse(v).data;
+/** Refusals of the entry itself. Anything else means that Tally could not be asked. */
+const REFUSALS: readonly string[] = [
+  "unsupported",
+  "invalid",
+  "not_found",
+  "changed",
+  "already_exists",
+  "rejected",
+];
 
 /**
- * The party details Tally needs on the entry itself: without them an invoice to a registered party
- * counts as one to a consumer. What the voucher already says is kept.
+ * The invoice exactly as it would be written, so that what is approved is what is posted, or why
+ * it cannot be.
  */
-export async function fillParty(
+export async function preview(
   client: TallyClient,
   company: string,
-  type: InvoiceType,
-  party: VoucherParty,
-): Promise<VoucherParty> {
-  // As of today, as the Tally client fills them, so that what is approved is what is written.
-  const [facts] = await client.ledgerTaxInfo(company, [party.ledger]);
-  const own = await client.companyTaxInfo(company);
-  const sale = type === "sales" || type === "credit_note";
-  const state = party.state ?? (facts?.state || undefined);
-  const gstin = party.gstin ?? valid(GstinSchema, facts?.gstin);
-  const registrationType =
-    party.registrationType ?? valid(RegistrationTypeSchema, facts?.registrationType);
-  const placeOfSupply = party.placeOfSupply ?? ((sale ? state : own.state) || undefined);
-  return {
-    ledger: party.ledger,
-    ...(state === undefined ? {} : { state }),
-    ...(gstin === undefined ? {} : { gstin }),
-    ...(registrationType === undefined ? {} : { registrationType }),
-    ...(placeOfSupply === undefined ? {} : { placeOfSupply }),
-  };
+  voucher: Voucher,
+  current: { tallyId: string; alterId: number; date: string } | null,
+): Promise<{ voucher: Voucher; messages: ValidationMessage[] }> {
+  try {
+    const written = current
+      ? await client.previewVoucher(company, voucher, current.tallyId, {
+          expectedAlterId: current.alterId,
+          date: current.date,
+        })
+      : await client.previewVoucher(company, voucher);
+    return { voucher: written, messages: [] };
+  } catch (failure) {
+    if (!(failure instanceof TallyError) || !REFUSALS.includes(failure.code)) throw failure;
+    return { voucher, messages: [error(failure.message)] };
+  }
 }
 
 const NO_CESS = (kind: string, name: string): ValidationMessage =>
@@ -249,18 +168,18 @@ interface Read {
   items: Map<string, StockItemDetail>;
 }
 
-async function readFacts(
-  client: TallyClient,
-  company: string,
-  voucher: Voucher,
-  items: Map<string, StockItemDetail>,
-): Promise<Read> {
+async function readFacts(client: TallyClient, company: string, voucher: Voucher): Promise<Read> {
   const names = [
     ...new Set([
       ...voucher.lines.map((l) => l.ledger),
       ...(voucher.items ?? []).map((i) => i.ledger),
     ]),
   ];
+  const items = new Map<string, StockItemDetail>();
+  for (const name of new Set((voucher.items ?? []).map((i) => i.item))) {
+    const found = await client.getStockItem(company, name, voucher.date);
+    if (found) items.set(name, found);
+  }
   return {
     company: await client.companyTaxInfo(company),
     ledgers: await client.ledgerTaxInfo(company, names, voucher.date),
@@ -337,12 +256,11 @@ export async function checkTax(
   client: TallyClient,
   company: string,
   voucher: Voucher,
-  units: readonly UnitInfo[],
-  items: Map<string, StockItemDetail>,
 ): Promise<ValidationMessage[]> {
   if (!isInvoice(voucher.type)) return [];
   try {
-    const read = await readFacts(client, company, voucher, items);
+    const read = await readFacts(client, company, voucher);
+    const units = voucher.items ? await client.units(company) : [];
     return read.company.gst ? gstWarnings(voucher, read, units) : [];
   } catch (failure) {
     if (!(failure instanceof TallyError) || CANNOT_GO_ON.includes(failure.code)) throw failure;
@@ -350,7 +268,13 @@ export async function checkTax(
   }
 }
 
-/** Tally accepts a number already used without a word, and GSTR-1 then rejects it. */
+/** The `field` of the warning that a voucher number could not be looked for. */
+export const NUMBER_UNCHECKED = "voucherNumberUnchecked";
+
+/**
+ * Tally accepts a number already used without a word, and GSTR-1 then rejects it. Only a warning:
+ * a search that fails or stops early is said, and never stops the entry.
+ */
 export async function checkNumber(
   client: TallyClient,
   company: string,
@@ -359,28 +283,44 @@ export async function checkNumber(
 ): Promise<ValidationMessage[]> {
   const number = voucher.voucherNumber?.trim();
   if (!isInvoice(voucher.type) || !number) return [];
-  const { booksFrom } = await client.requireCompany(company);
-  const [year = 0, month = 0] = voucher.date.split("-").map(Number);
-  const start = month >= 4 ? year : year - 1;
-  const from = `${start}-04-01`;
-  const { vouchers } = await client.searchVouchers(
-    company,
-    {
-      from: from < booksFrom ? booksFrom : from,
-      to: `${start + 1}-03-31`,
-      voucherType: TALLY_TYPES[voucher.type],
-      text: number,
-      limit: 1000,
-    },
-    { deadlineMs: NUMBER_SEARCH_MS },
+  const type = TALLY_TYPES[voucher.type];
+  const unchecked = warning(
+    `Whether the voucher number ${quoted(number)} is already used could not be fully checked, ` +
+      "as Tally was slow or held too many entries. Check it in Tally.",
+    NUMBER_UNCHECKED,
   );
-  const used = vouchers.find((v) => v.voucherNumber.trim() === number && v.tallyId !== ignore);
-  if (!used) return [];
-  return [
-    warning(
-      `The voucher number ${quoted(number)} is already used by a ${TALLY_TYPES[voucher.type]} ` +
-        `entry dated ${used.date}. Use another number, or leave it out.`,
-      "voucherNumber",
-    ),
-  ];
+  try {
+    const { booksFrom } = await client.requireCompany(company);
+    const [year = 0, month = 0] = voucher.date.split("-").map(Number);
+    const start = month >= 4 ? year : year - 1;
+    const from = `${start}-04-01`;
+    const found = await client.searchVouchers(
+      company,
+      {
+        from: from < booksFrom ? booksFrom : from,
+        to: `${start + 1}-03-31`,
+        voucherType: type,
+        text: number,
+        limit: 1000,
+        order: "newestFirst",
+      },
+      { deadlineMs: NUMBER_SEARCH_MS },
+    );
+    const used = found.vouchers.find(
+      (v) => v.voucherNumber.trim() === number && v.tallyId !== ignore,
+    );
+    if (used) {
+      return [
+        warning(
+          `The voucher number ${quoted(number)} is already used by a ${type} entry dated ` +
+            `${used.date}. Use another number, or leave it out.`,
+          "voucherNumber",
+        ),
+      ];
+    }
+    return found.complete && found.total <= found.vouchers.length ? [] : [unchecked];
+  } catch (failure) {
+    if (!(failure instanceof TallyError)) throw failure;
+    return [unchecked];
+  }
 }

@@ -3,6 +3,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   DraftListResponseSchema,
   GroupListResponseSchema,
+  StockGroupListResponseSchema,
+  StockItemListResponseSchema,
+  UnitListResponseSchema,
   HealthResponseSchema,
   LogListResponseSchema,
   SettingsSchema,
@@ -388,6 +391,25 @@ test("ledger and group pickers read Tally once for many keystrokes", async () =>
   expect(h.fake.requests.length).toBe(sent);
   const groups = GroupListResponseSchema.parse(await find("/api/groups", "sundry"));
   expect(groups.groups.map((g) => g.name)).toContain("Sundry Debtors");
+});
+
+test("stock item, stock group and unit pickers", async () => {
+  const cookie = await signIn();
+  h.fake.addGstDemo();
+  const find = async (path: string, query: string): Promise<unknown> => {
+    const company = encodeURIComponent(h.company);
+    return (await call(`${path}?company=${company}&query=${query}`, { cookie })).json();
+  };
+  expect(StockItemListResponseSchema.parse(await find("/api/stock-items", "widg"))).toEqual({
+    items: [{ name: "Widget", group: "Electronics", unit: "Nos" }],
+  });
+  expect(StockGroupListResponseSchema.parse(await find("/api/stock-groups", ""))).toEqual({
+    groups: [{ name: "Electronics", parent: "" }],
+  });
+  expect(UnitListResponseSchema.parse(await find("/api/units", ""))).toEqual({
+    units: [{ name: "Kg" }, { name: "Nos" }],
+  });
+  expect((await call("/api/units?company=x")).status).toBe(401);
 });
 
 test("status tells Education mode and how many entries need checking", async () => {

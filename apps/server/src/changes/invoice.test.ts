@@ -1,8 +1,10 @@
 /** GST invoices and stock items through the MCP tools, the change service and the fake Tally. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { VoucherInputSchema, type Draft, type VoucherInput } from "@otm/shared";
+import { TallyClient } from "@otm/tally";
+import { fakeGstDetails } from "@otm/tally/fake";
 import { Hono } from "hono";
 
 import { createMcpRoutes } from "../mcp/index.ts";
@@ -286,6 +288,97 @@ describe("invoices", () => {
     const text = await ok("save_voucher", sale({ date: "2 Apr 2026", voucher_number: "S-9" }));
     expect(text).toContain('The voucher number "S-9" is already used');
   });
+});
+
+describe("what the Tally client refuses is said when the draft is made", () => {
+  const ledger = (name: string) => h.fake.ledgers.find((l) => l.name === name)!;
+
+  test("a party in a special economic zone", async () => {
+    ledger("Local Buyer").fields.ISSEZPARTY = "<ISSEZPARTY>Yes</ISSEZPARTY>";
+    expect(await fails("save_voucher", sale())).toContain("special economic zone");
+    expect(drafts()).toHaveLength(0);
+  });
+
+  test("a ledger under reverse charge", async () => {
+    ledger("Consulting Income").fields["GSTDETAILS.LIST"] = fakeGstDetails(18).replace(
+      "<SRCOFGSTDETAILS>",
+      "<ISREVERSECHARGEAPPLICABLE>Yes</ISREVERSECHARGEAPPLICABLE><SRCOFGSTDETAILS>",
+    );
+    const text = await fails("save_voucher", {
+      type: "sales",
+      date: "1 Apr 2026",
+      party: "Local Buyer",
+      ledger: "Consulting Income",
+      amount: 100,
+    });
+    expect(text).toContain("under reverse charge");
+    expect(drafts()).toHaveLength(0);
+  });
+});
+
+const entryIdOf = async (date = "2026-04-01"): Promise<string> => {
+  const search = await ok("search_vouchers", { ledger: "Local Buyer" });
+  return new RegExp(`id (${date}:\\w{8})`).exec(search)![1]!;
+};
+
+test("the page can clear a party's GSTIN on an alter, which an AI's change keeps", async () => {
+  direct();
+  await ok("save_voucher", sale());
+  h.core.settings.update({ mode: "approval" });
+  const id = await entryIdOf();
+  await ok("save_voucher", { id, narration: "Checked" });
+  const draft = newest();
+  if (draft.target !== "voucher") throw new Error("Not a voucher.");
+  expect(draft.after?.party?.gstin).toBe("29AAAPA1111A1Z1");
+  const { gstin: _, ...party } = draft.after!.party!;
+  const edited = await h.core.changes.edit(draft.id, {
+    target: "voucher",
+    revision: 1,
+    after: { ...draft.after!, party },
+  });
+  const done = await h.core.changes.approve(edited.id, edited.revision);
+  expect(done.tallyResult).toMatchObject({ ok: true });
+  expect(await ok("get_voucher", { id })).not.toContain("GSTIN");
+});
+
+test("an invoice changed through lines keeps its bill references", async () => {
+  direct();
+  await ok("save_voucher", sale({ bill: "S-1" }));
+  const id = await entryIdOf();
+  const changed = await ok("save_voucher", {
+    id,
+    narration: "Again",
+    lines: [
+      { ledger: "Local Buyer", debit: 236 },
+      { ledger: "CGST", credit: 18 },
+      { ledger: "SGST", credit: 18 },
+    ],
+  });
+  expect(changed).toContain('bill "S-1" (new)');
+});
+
+test("a number search that stops early is said, and the draft is still saved", async () => {
+  const real = TallyClient.prototype.searchVouchers;
+  const search = spyOn(TallyClient.prototype, "searchVouchers").mockImplementation(async function (
+    this: TallyClient,
+    company,
+    query,
+    options,
+  ) {
+    const found = await real.call(this, company, query, options);
+    return query.text === undefined
+      ? found
+      : { ...found, complete: false, stoppedBy: "deadline" as const };
+  });
+  try {
+    const text = await ok("save_voucher", sale({ voucher_number: "S-1" }));
+    expect(text).toContain("DRAFT SAVED");
+    expect(text).toContain("could not be fully checked");
+    const done = await h.core.changes.approve(newest().id, newest().revision);
+    expect(done.status).toBe("posted");
+  } finally {
+    search.mockRestore();
+  }
 });
 
 describe("stock items", () => {

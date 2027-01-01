@@ -41,7 +41,7 @@ import {
   signature,
   type Inspection,
 } from "./inspect.ts";
-import { GST_UNCERTAIN } from "./invoice.ts";
+import { GST_UNCERTAIN, NUMBER_UNCHECKED } from "./invoice.ts";
 import { findInTally, type Finding } from "./outcome.ts";
 import { loose } from "./shared.ts";
 import { stockChanges } from "./stock.ts";
@@ -658,15 +658,19 @@ export class Changes implements ChangeService {
     const messages = twin ? [...inspection.messages, twin] : inspection.messages;
     const shown = new Set(draft.validationMessages.map((m) => m.message));
     const unseen = messages.filter((m) => m.level === "warning" && !shown.has(m.message));
-    if (draft.target !== "voucher" || unseen.length === 0) return;
+    // A search that was too slow this time is no reason to ask for the approval again.
+    const news = unseen.filter((m) => m.field !== NUMBER_UNCHECKED);
+    if (draft.target !== "voucher" || news.length === 0) return;
     if (!this.deps.drafts.edit(draft.id, draft.revision, draft.after, messages)) {
       throw new ChangeError(409, STALE);
     }
     throw new ChangeError(
       409,
-      "This may now be a duplicate. Nothing was posted. Read the warning, then approve again if " +
-        "it is a separate entry.",
-      unseen.map((m) => m.message),
+      news.some((m) => m.field === DUPLICATE_FIELD)
+        ? "This may now be a duplicate. Nothing was posted. Read the warning, then approve again " +
+            "if it is a separate entry."
+        : "There is a new warning. Nothing was posted. Read it, then approve again.",
+      news.map((m) => m.message),
     );
   }
 
@@ -919,9 +923,9 @@ const PARTY_FIELDS = [
 ] as const;
 
 /**
- * The page sends the whole entry and leaves out what the user emptied. What Tally would keep all
- * the same is named here, so that it is never kept silently. Ledgers differ: they always have kept
- * what is left out.
+ * The page sends the whole entry and leaves out what the user emptied. What would be kept or filled
+ * in again all the same is named here, so that it never happens silently. Ledgers differ: they
+ * always have kept what is left out.
  */
 function droppedFields(draft: Draft, edited: Entry, result: Entry): string[] {
   if (draft.target === "stock_item") {
@@ -937,19 +941,16 @@ function droppedFields(draft: Draft, edited: Entry, result: Entry): string[] {
   if (draft.target !== "voucher") return [];
   const now = (edited as Voucher).party;
   if (!now) return [];
-  const same = (party: Voucher["party"]): boolean =>
+  const same = (party: Voucher["party"] | undefined): boolean =>
     party !== undefined && loose(party.ledger) === loose(now.ledger);
-  const held = draft.before?.party;
-  // On a change to the same party Tally keeps what is left out.
-  const kept = same(held) ? held : undefined;
-  // Otherwise it is filled in from the ledger again, if the ledger has it.
+  // On a change to the same party Tally clears what is left out, so that is the user's choice.
+  if (same(draft.before?.party)) return [];
+  // A new entry or party is filled in from the ledger again, if the ledger has it.
   const shown = draft.after?.party;
   const filled = (result as Voucher).party;
+  if (!same(shown)) return [];
   return PARTY_FIELDS.filter(
-    ([key]) =>
-      now[key] === undefined &&
-      (kept?.[key] !== undefined ||
-        (same(shown) && shown?.[key] !== undefined && filled?.[key] !== undefined)),
+    ([key]) => now[key] === undefined && shown?.[key] !== undefined && filled?.[key] !== undefined,
   ).map(([, what]) => what);
 }
 
