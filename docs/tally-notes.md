@@ -11,9 +11,10 @@ worked with a licensed TallyPrime (owner's report), but the checks here have not
 | Delete a ledger with nothing inside: `<LEDGER NAME="x" ACTION="Delete"></LEDGER>` | Tally raised an error and stopped. With a `<NAME.LIST><NAME>x</NAME></NAME.LIST>` child the delete works |
 | Export one voucher as an object: `<TYPE>Object</TYPE><SUBTYPE>Voucher</SUBTYPE><ID TYPE="Name">ID: n</ID>` | Tally stopped answering until restarted |
 
-A third, not refused by the transport: a collection export whose filter formula was malformed (an item name holding
-`"` put into `$Name = "..."` without `tdlString`) got no reply, and Tally answered nothing afterwards. The window
-still counted as responding and used no processor, as with a message box waiting (not confirmed). Seen once.
+A third, not refused by the transport: a request with a malformed filter formula, here an item name holding `"` put
+into the formula without `tdlString` (`$Name = "OTM-TEST & <q> "x" Item"`). Tally opens a box, "Cannot understand. Bad
+formula!", with an OK button, and answers **nothing** until someone presses it. Seen once; build every text in a
+formula with `tdlString`.
 
 The transport refuses the first two, and tests check that no operation produces them. Each was seen once; neither was repeated.
 
@@ -147,7 +148,8 @@ The same was tried for other details, on test entries altered up to three times:
 | `BANKPARTYNAME` naming a ledger that is not on the voucher | **Create fails** with an exception and no reason. Such entries stay refused |
 | **Bank reconciliation date (`BANKERSDATE`)** | **Lost on every other alter**, although the same line was sent each time. Entries with one stay refused, even for a narration change |
 
-Other transaction types, custom fields, cost centres, stock lines and foreign currency were not tried and stay refused.
+Other transaction types, custom fields, cost centres and foreign currency were not tried and stay refused. Stock lines
+are covered under "GST and stock items".
 
 ## Still to do
 
@@ -217,10 +219,13 @@ removes what an interrupted run left.
 - That company does not integrate accounts with inventory, and the closing stock in its Profit and Loss is a different
   figure from the Stock Summary. Do not present one as the other.
 
-## GST and stock items (first round, unfinished)
+## GST and stock items
 
-Observed on a company with GST and inventory on, accounts **not** integrated with inventory. The probe stopped
-before test vouchers were written, so nothing here covers writing an invoice.
+Observed on a company with GST and inventory on, accounts **not** integrated with inventory, no batches or extra
+godowns, in Education mode. `packages/tally/scripts/gst-probe.ts` repeats the main points. Every voucher here was made
+by import: how entries made on Tally's screens behave under these alters was not tried.
+
+### Company and ledgers
 
 - `Company` with FETCH gives `ISGSTON`, `ISINVENTORYON`, `ISINTEGRATED`, `ISBATCHWISEON`, `ISMULTIGODOWNON`,
   `ISBILLWISEON`, `STATENAME`.
@@ -228,25 +233,22 @@ before test vouchers were written, so nothing here covers writing an invoice.
   and dated `GSTREGISTRATIONDETAILS.LIST` (`FROMDATE`, `STATE`, `PLACEOFSUPPLY`, `REGISTRATIONTYPE`).
 - A voucher type of one's own has an empty `RESERVEDNAME` and names its base in `PARENT`.
 - A duty ledger has `TAXTYPE` `GST`, `GSTDUTYHEAD` (`CGST`, `SGST/UTGST`, `IGST`) and `RATEOFTAXCALCULATION`
-  (may be `0`). Sales and purchase ledgers hold dated `GSTDETAILS.LIST` (`TAXABILITY`, `STATEWISEDETAILS.LIST` with
-  `RATEDETAILS.LIST` per duty head) and dated `HSNDETAILS.LIST` (`HSNCODE`).
-- Invoices already in those books have no stock lines. They have `ISINVOICE` `Yes`, `PERSISTEDVIEW`
-  `Invoice Voucher View`, `LEDGERENTRIES.LIST` (with `RATEDETAILS.LIST` on the sales line), party GSTIN,
-  `PLACEOFSUPPLY`, and `VCHGSTSTATUSISUNCERTAIN` and related flags that can be read.
+  (may be `0`). Sales and purchase ledgers can hold dated `GSTDETAILS.LIST` (`TAXABILITY`, `STATEWISEDETAILS.LIST`
+  with `RATEDETAILS.LIST` per duty head) and `HSNDETAILS.LIST` (`HSNCODE`). Tax amounts can be checked from these.
 
-Stock masters, tried on test items:
+### Stock masters
 
-- A unit named `OTM-TEST` or `OTM-TESTNos` is refused with "BAD UNIT NAME". An item naming a missing unit or group
-  fails with `EXCEPTIONS`; a delete by name with `NAME.LIST` removed those.
-- An item can be created with no unit and no group.
+- A unit named `OTM-TEST` or `OTM-TESTNos` is refused with "BAD UNIT NAME" (probably the hyphen); `OTMTESTNos` works.
+- An item naming a missing unit or group fails with `EXCEPTIONS`; a delete by name with `NAME.LIST` removes those.
+  An item with no unit and no group is accepted.
 - `ACTION="Create"` on an existing name (any capitals) **alters** it. `ACTION="Alter"` on a missing name **creates**.
 - Alter merges top-level fields. `GSTDETAILS.LIST` and `HSNDETAILS.LIST` are **replaced as a whole**.
-- A new `NAME.LIST` renames and keeps the MasterID; aliases not sent again are dropped.
+- A new `NAME.LIST` renames, keeps the MasterID, and entries follow. Aliases not sent again are dropped.
 - Sending only `OPENINGBALANCE` keeps the opening value and changes the rate to match.
-- Opening stock reads back as `OPENINGBALANCE` ` 10 Mth`, `OPENINGRATE` `100.00/Mth`, `OPENINGVALUE` `-1000.00`,
-  with a `BATCHALLOCATIONS.LIST` (`Main Location`, `Primary Batch`) added by Tally. `MASTERID` must be fetched by name.
-
-The smallest item with GST details used here (synthetic):
+- Opening stock reads back as `OPENINGBALANCE` ` 10 Nos`, `OPENINGRATE` `100.00/Nos`, `OPENINGVALUE` `-1000.00`.
+  `CLOSINGBALANCE`, `CLOSINGRATE` and `CLOSINGVALUE` followed purchases, sales and both kinds of note. `MASTERID`
+  must be fetched by name.
+- An item, unit or stock group in use answers "Cannot be deleted!".
 
 ```xml
 <STOCKITEM NAME="OTM-TEST Item" ACTION="Create">
@@ -256,18 +258,138 @@ The smallest item with GST details used here (synthetic):
   <GSTDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM><TAXABILITY>Taxable</TAXABILITY>
     <SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS>
     <STATEWISEDETAILS.LIST><STATENAME>&#4; Any</STATENAME>
+      <!-- also CGST and SGST/UTGST, each half the rate -->
       <RATEDETAILS.LIST><GSTRATEDUTYHEAD>IGST</GSTRATEDUTYHEAD>
         <GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE> 18</GSTRATE></RATEDETAILS.LIST>
     </STATEWISEDETAILS.LIST></GSTDETAILS.LIST>
   <HSNDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM><HSNCODE>847130</HSNCODE>
     <SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>
+  <OPENINGBALANCE> 10 Nos</OPENINGBALANCE><OPENINGRATE>100.00/Nos</OPENINGRATE>
+  <OPENINGVALUE>-1000.00</OPENINGVALUE>
 </STOCKITEM>
 ```
 
-(The test items also sent `CGST` and `SGST/UTGST` rate rows of half the rate each.)
+### Invoices: smallest accepted forms
+
+Signs are as everywhere: a debit is negative with `ISDEEMEDPOSITIVE` `Yes`. Ledger lines go in
+`LEDGERENTRIES.LIST`; `ALLLEDGERENTRIES.LIST` is refused for an invoice. A stock line holds its sales or purchase
+ledger in `ACCOUNTINGALLOCATIONS.LIST`, which is required; Tally adds `BATCHALLOCATIONS.LIST` (`Main Location`,
+`Primary Batch`) itself. With stock lines `ISINVOICE` is enough. **Without them `PERSISTEDVIEW` (or
+`OBJVIEW="Invoice Voucher View"`) is also needed**, or the import fails with no reason.
+
+Sales with stock, in the state (`SGST` like `CGST`; out of state one `IGST` line instead):
+
+```xml
+<VOUCHER REMOTEID="otm-example-0001" VCHTYPE="Sales" ACTION="Create">
+  <DATE>20251201</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+  <PARTYLEDGERNAME>Asha Traders</PARTYLEDGERNAME><ISINVOICE>Yes</ISINVOICE>
+  <ALLINVENTORYENTRIES.LIST>
+    <STOCKITEMNAME>Widget</STOCKITEMNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+    <RATE>100.00/Nos</RATE><AMOUNT>200.00</AMOUNT>
+    <ACTUALQTY> 2 Nos</ACTUALQTY><BILLEDQTY> 2 Nos</BILLEDQTY>
+    <ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>Sales</LEDGERNAME>
+      <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>200.00</AMOUNT></ACCOUNTINGALLOCATIONS.LIST>
+  </ALLINVENTORYENTRIES.LIST>
+  <LEDGERENTRIES.LIST><LEDGERNAME>Asha Traders</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+    <ISPARTYLEDGER>Yes</ISPARTYLEDGER><AMOUNT>-236.00</AMOUNT>
+    <BILLALLOCATIONS.LIST><NAME>S-1</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>-236.00</AMOUNT></BILLALLOCATIONS.LIST>
+  </LEDGERENTRIES.LIST>
+  <LEDGERENTRIES.LIST><LEDGERNAME>CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+    <AMOUNT>18.00</AMOUNT></LEDGERENTRIES.LIST>
+  <LEDGERENTRIES.LIST><LEDGERNAME>SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+    <AMOUNT>18.00</AMOUNT></LEDGERENTRIES.LIST>
+</VOUCHER>
+```
+
+Sales without stock (services), out of state:
+
+```xml
+<VOUCHER REMOTEID="otm-example-0002" VCHTYPE="Sales" ACTION="Create">
+  <DATE>20251201</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+  <PARTYLEDGERNAME>Asha Traders</PARTYLEDGERNAME><ISINVOICE>Yes</ISINVOICE>
+  <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>
+  <LEDGERENTRIES.LIST><LEDGERNAME>Asha Traders</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+    <ISPARTYLEDGER>Yes</ISPARTYLEDGER><AMOUNT>-118.00</AMOUNT></LEDGERENTRIES.LIST>
+  <LEDGERENTRIES.LIST><LEDGERNAME>Consulting Income</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+    <AMOUNT>100.00</AMOUNT></LEDGERENTRIES.LIST>
+  <LEDGERENTRIES.LIST><LEDGERNAME>IGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+    <AMOUNT>18.00</AMOUNT></LEDGERENTRIES.LIST>
+</VOUCHER>
+```
+
+The other kinds have the same shape, with and without stock lines. What changes:
+
+| Kind | Goods, income or expense, and tax | Party | Extra header tried |
+|---|---|---|---|
+| Sales | credit (`No`, positive) | debit | |
+| Purchase | debit (`Yes`, negative) | credit | `REFERENCE`, `REFERENCEDATE`: supplier's invoice number and date |
+| Credit Note | debit | credit | `REFERENCE`, `REFERENCEDATE`: original invoice |
+| Debit Note | credit | debit | `REFERENCE`, `REFERENCEDATE`: original invoice |
+
+Purchase with stock: `VCHTYPE`/`VOUCHERTYPENAME` `Purchase`, the stock line and its allocation `Yes` with
+`<AMOUNT>-200.00</AMOUNT>`, tax lines `Yes` and negative, the supplier `No` and `236.00`. A credit note is the same
+with `Credit Note`, the sales ledger and the customer; a debit note is the sales example with `Debit Note`, the
+purchase ledger and the supplier. Without stock, drop the stock line, add the ledger as a ledger line and add
+`PERSISTEDVIEW`.
+
+- A round-off is an ordinary ledger line, on whichever side makes the voucher balance.
+- A discount is `<DISCOUNT> 10</DISCOUNT>` on the stock line, with the amount already reduced.
+- Header fields kept and read back: `STATENAME`, `COUNTRYOFRESIDENCE`, `GSTREGISTRATIONTYPE`, `PARTYGSTIN`,
+  `PLACEOFSUPPLY`, `NARRATION`, `GSTNATUREOFRETURN`, buyer and consignee names and address, dispatch and order details.
+- Tally fills in its own GSTIN and registration, and on stock lines the taxability, HSN and `RATEDETAILS.LIST` from
+  the item. It gave a number to a voucher sent without one, although the type numbers manually.
+- The link from a note to its invoice that Tally acts on is the bill: `BILLTYPE` `Agst Ref` with the invoice's bill
+  name reduced its outstanding. Notes made on Tally's screens in these books had no reference or bill at all.
+
+### What Tally accepts without a word: check before sending, and read back
+
+| Sent | Result |
+|---|---|
+| Stock line without `ISDEEMEDPOSITIVE` | **A sale adds to stock.** Closing stock follows this flag, not the amount's sign |
+| A unit that does not exist in the quantity | **Quantity silently dropped**; the amount stays |
+| No quantity, or no rate | Accepted |
+| Quantity x rate different from amount | Accepted as sent. Rate is kept to 2 decimals |
+| Wrong tax amounts, or IGST for a sale in the state | Accepted |
+| A voucher number already used | Accepted |
+| More stock sold than held | Accepted; closing stock goes negative |
+| Same `REMOTEID` as a **deleted** voucher | Creates it, but reports `ALTERED` 1, `CREATED` 0 |
+
+Refused with `EXCEPTIONS` (often with no reason): unbalanced entry, unknown item ("does not exist!"), stock line
+without a ledger, `ALLLEDGERENTRIES.LIST` on an invoice.
+
+### GST-uncertain: unresolved
+
+Every imported invoice read back `VCHGSTSTATUSISUNCERTAIN` `Yes` and `VCHGSTSTATUSISINCLUDED` `No`, while invoices
+already in the books read `No` and `Yes`. Sending the party's GSTIN, state and place of supply, consignee fields, the
+company's registration, item or ledger rates and HSN, a UQC on the unit, override fields on the lines, or altering
+again did not change it. The reason was not found over XML: look at one imported invoice under GSTR-1 in Tally.
+
+### Read back
+
+- `AllLedgerEntries` (and so the report search and statements) includes the sales or purchase ledger of stock lines,
+  summed into one line per ledger.
+- A voucher export with `*` holds both `LEDGERENTRIES.LIST` and, when fetched, `ALLLEDGERENTRIES.LIST`, plus
+  `ALLINVENTORYENTRIES.LIST`. `voucherDetail` reads the lines correctly and refuses to edit every invoice.
+
+### Alter and delete
+
+- Alter **merges** header fields: those not sent stay. An alter with only a header field (or only a new `DATE` and
+  `EFFECTIVEDATE`) kept every stock and ledger line.
+- Sending `ALLINVENTORYENTRIES.LIST` replaces the stock lines. Rebuilt from item, quantity, rate, discount and amount,
+  a line lost its description (`BASICUSERDESCRIPTION.LIST`) and its batch's order number. Billed quantity differing
+  from actual is another thing to carry.
+- Sending `LEDGERENTRIES.LIST` and `ALLINVENTORYENTRIES.LIST` back exactly as exported (without
+  `ALLLEDGERENTRIES.LIST`) kept everything over three alters, for all four kinds with and without stock.
+- Delete by Master ID works as for other vouchers.
+
+### Probably different where accounts are integrated with inventory (not tried)
+
+Stock value then reaches the profit and loss and balance sheet, so stock lines change reports beyond the ledger lines,
+and the ledger in `ACCOUNTINGALLOCATIONS.LIST` may have to have "inventory values are affected" set.
 
 ## Still open
 
 - Licensed TallyPrime: ordinary dates, and whether anything above differs.
+- Why imported invoices are GST-uncertain, and stock behaviour where accounts are integrated.
 - A company with no company open, several companies open, or a security password.
 - Other releases of TallyPrime.
