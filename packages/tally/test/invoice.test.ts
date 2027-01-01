@@ -158,6 +158,17 @@ describe("invoices", () => {
     expect(await held()).toBe("7 Nos");
   });
 
+  test("empty GST markers in a stock line are not something typed by hand", async () => {
+    const made = await post(invoice("sales", true, false, "INV-1"));
+    const stored = fake.vouchers[0]!.invoice!;
+    stored.items = stored.items.map((line) =>
+      line.replace("<RATE>", "<GSTRATEINFERAPPLICABILITY></GSTRATEINFERAPPLICABILITY><RATE>"),
+    );
+    const voucher = made.saved.voucher!;
+    const changed = { ...voucher, items: [{ ...voucher.items![0]!, description: "Red" }] };
+    await client.alterVoucher(C, made.tallyId, changed);
+  });
+
   test("keeps a line with a hand-typed GST rate, and refuses to change it", async () => {
     const made = await post(invoice("sales", true, false, "INV-1"));
     const stored = fake.vouchers[0]!.invoice!;

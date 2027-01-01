@@ -42,6 +42,12 @@ function check(label: string, ok: boolean): void {
 const hidden = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).replaceAll(company, "<company>");
 /** Runs one check that may throw. A timeout ends the run: Tally may be showing a box. */
+/** True when all hold; names those that do not. */
+function all(conditions: Record<string, boolean>): boolean {
+  const failed = Object.keys(conditions).filter((name) => !conditions[name]);
+  if (failed.length > 0) console.log(`      not: ${failed.join(", ")}`);
+  return failed.length === 0;
+}
 async function attempt(label: string, run: () => Promise<boolean>): Promise<boolean> {
   try {
     const ok = await run();
@@ -364,7 +370,8 @@ const sideOf = (type: Type) =>
     : ({ value: "debit", party: "credit" } as const);
 
 function invoice(type: Type, stock: boolean, far: boolean): Voucher {
-  const number = `${P}-${RUN}-${++count}`;
+  // GST allows 16 characters in an invoice number; a longer one is marked uncertain.
+  const number = `${P}${RUN.slice(-4)}-${++count}`;
   const { value, party: partySide } = sideOf(type);
   const sale = type === "sales" || type === "credit_note";
   const party = `${P} ${far ? "Far" : "Local"} ${sale ? "Buyer" : "Seller"}`;
@@ -441,21 +448,24 @@ async function create(voucher: Voucher): Promise<VoucherWriteResult> {
 const read = async (tallyId: string, date = DAY) =>
   (await client.getVoucher(company, { tallyId, date }))!;
 
-/** 100.00 more on the party, and its bill, so that a changed line still balances. */
-function more(voucher: Voucher, paise = 100_00): Voucher["lines"] {
-  return voucher.lines.map((l) =>
-    l.ledger === voucher.party!.ledger
-      ? {
-          ...l,
-          amountPaise: l.amountPaise + paise,
-          bills: [
-            { type: "new", name: voucher.voucherNumber!, amountPaise: l.amountPaise + paise },
-          ],
-        }
+/** `base` more (or less) of what is sold, with its 18% tax, on the party and its bill too. */
+function more(voucher: Voucher, base = 100_00): Voucher["lines"] {
+  const isTax = (ledger: string) => /(CGST|SGST|IGST)$/.test(ledger);
+  const heads = voucher.lines.filter((l) => isTax(l.ledger)).length;
+  const tax = Math.round((base * 18) / 100 / heads);
+  return voucher.lines.map((l) => {
+    const added = isTax(l.ledger)
+      ? tax
       : l.ledger.endsWith(" Service")
-        ? { ...l, amountPaise: l.amountPaise + paise }
-        : l,
-  );
+        ? base
+        : l.ledger === voucher.party!.ledger
+          ? base + tax * heads
+          : 0;
+    const amountPaise = l.amountPaise + added;
+    return l.ledger === voucher.party!.ledger
+      ? { ...l, amountPaise, bills: [{ type: "new", name: voucher.voucherNumber!, amountPaise }] }
+      : { ...l, amountPaise };
+  });
 }
 
 async function invoices(): Promise<void> {
@@ -477,18 +487,21 @@ async function invoices(): Promise<void> {
         tallyId = result.tallyId;
         const { saved } = result;
         if (saved.unsupported.length > 0) console.log(`      ${saved.unsupported.join(", ")}`);
-        return (
-          saved.gstUncertain === false &&
-          saved.voucher?.narration === voucher.narration &&
-          (await held()) === moved
-        );
+        return all({
+          certain: saved.gstUncertain === false,
+          narration: saved.voucher?.narration === voucher.narration,
+          stock: (await held()) === moved,
+        });
       });
       if (!made) continue;
       await attempt(`${label}: narration altered, lines kept`, async () => {
         const now = (await read(tallyId)).voucher!;
         const next = { ...now, narration: `${P} changed ${ODD}` };
         const result = await client.alterVoucher(company, tallyId, next, { date: DAY });
-        return result.saved.gstUncertain === false && (await held()) === moved;
+        return all({
+          certain: result.saved.gstUncertain === false,
+          stock: (await held()) === moved,
+        });
       });
       await attempt(`${label}: one quantity (or amount) and the date altered`, async () => {
         const now = (await read(tallyId)).voucher!;
@@ -497,11 +510,11 @@ async function invoices(): Promise<void> {
         );
         const next = { ...now, date: NEXT_DAY, lines: more(now), ...(items ? { items } : {}) };
         const result = await client.alterVoucher(company, tallyId, next, { date: DAY });
-        return (
-          result.saved.gstUncertain === false &&
-          (await held()) === moved + (stock ? out : 0) &&
-          Bun.deepEquals(result.saved.voucher?.items, items)
-        );
+        return all({
+          certain: result.saved.gstUncertain === false,
+          stock: (await held()) === moved + (stock ? out : 0),
+          items: Bun.deepEquals(result.saved.voucher?.items, items),
+        });
       });
       await attempt(`${label}: deleted, stock back`, async () => {
         await client.deleteVoucher(company, tallyId, { date: NEXT_DAY });
@@ -567,9 +580,33 @@ async function alterations(): Promise<void> {
   await attempt("a stock line removed and one added", async () => {
     const now = (await read(tallyId)).voucher!;
     const items = [now.items![0]!];
-    const next = { ...now, items, lines: more(now, -99_99) };
+    const next = { ...now, items, lines: more(now, -now.items![1]!.amountPaise) };
     const saved = (await client.alterVoucher(company, tallyId, next, { date: DAY })).saved;
     return saved.voucher?.items?.length === 1;
+  });
+  // What Tally makes of an invoice GST would not accept, to know what to warn about.
+  await attempt("a long voucher number is marked uncertain", async () => {
+    const long = invoice("sales", true, false);
+    long.voucherNumber = `${P}-${RUN}-long-number`;
+    long.lines[0]!.bills![0]!.name = long.voucherNumber;
+    return (await create(long)).saved.gstUncertain === true;
+  });
+  await attempt("wrong tax is marked uncertain", async () => {
+    const wrong = invoice("sales", false, true);
+    wrong.lines = wrong.lines.map((l) =>
+      l.ledger === wrong.party!.ledger
+        ? {
+            ...l,
+            amountPaise: l.amountPaise + 100_00,
+            bills: [
+              { type: "new", name: wrong.voucherNumber!, amountPaise: l.amountPaise + 100_00 },
+            ],
+          }
+        : l.ledger.endsWith("IGST")
+          ? { ...l, amountPaise: l.amountPaise + 100_00 }
+          : l,
+    );
+    return (await create(wrong)).saved.gstUncertain === true;
   });
   await attempt("a consumer is posted and reads back without complaint", async () => {
     const consumer = invoice("sales", true, false);

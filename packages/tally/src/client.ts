@@ -1053,7 +1053,8 @@ function keptItems(
   const lost = blocks.find(
     (block) =>
       !used.has(block) &&
-      [...block.matchAll(TYPED_GST)].some((m) => m[2]!.trim() !== AS_PER_MASTERS),
+      // Tally also writes these empty, which is not typing.
+      [...block.matchAll(TYPED_GST)].some((m) => !["", AS_PER_MASTERS].includes(m[2]!.trim())),
   );
   if (lost) {
     const name = decodeXml(/<STOCKITEMNAME>([^<]*)</.exec(lost)?.[1] ?? "");

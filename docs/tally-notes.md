@@ -357,7 +357,8 @@ purchase ledger and the supplier. Without stock, drop the stock line, add the le
 | A unit that does not exist in the quantity | **Quantity silently dropped**; the amount stays |
 | No quantity, or no rate | Accepted |
 | Quantity x rate different from amount | Accepted as sent. Rate is kept to 2 decimals |
-| Wrong tax amounts, or IGST for a sale in the state | Accepted |
+| Wrong tax amounts | Accepted, but the entry is marked GST-uncertain (tried on a sale) |
+| IGST for a sale in the state | Accepted |
 | A voucher number already used | Accepted |
 | More stock sold than held | Accepted; closing stock goes negative |
 | Same `REMOTEID` as a **deleted** voucher | Creates it, but reports `ALTERED` 1, `CREATED` 0 |
@@ -376,6 +377,8 @@ needs nothing extra.
 | The master giving the line its rate has no Cess row with a valuation type. GSTR-1: "Cess Valuation Type is invalid or not specified" | A `Cess` row with `GSTRATEVALUATIONTYPE` `&#4; Not Applicable` in its `GSTDETAILS.LIST` | `Based on Value` also works; the words `Not Applicable` without `&#4;` do not. No State Cess row is needed. Rows sent only on the voucher line have no effect |
 | Stock line in a unit with no UQC (reporting unit) | `REPORTINGUQCDETAILS.LIST` on the unit | Seen over XML; the reason was not read on screen |
 | A voucher number used twice. GSTR-1: "Duplicate Voucher No./Document No." | A number not used before | GSTR-1 lists both, but over XML only the later one reads uncertain |
+| A voucher number of more than 16 characters (GST's limit for an invoice number) on a sale or credit note | A shorter number | Purchases and debit notes with such a number read certain |
+| Tax that does not match the taxable value | The right amounts | A sale, and a purchase or debit note altered without its tax |
 
 - **Which master:** stock lines take their GST from the sales or purchase ledger if it has GST details of its own,
   and otherwise from the item (`GSTSOURCETYPE` on the line says which). A ledger line takes it from its ledger.
@@ -405,6 +408,22 @@ A unit with its UQC (`Nos` is an example; the test unit is `OTMTESTNos`):
   summed into one line per ledger.
 - A voucher export with `*` holds both `LEDGERENTRIES.LIST` and, when fetched, `ALLLEDGERENTRIES.LIST`, plus
   `ALLINVENTORYENTRIES.LIST`. `voucherDetail` reads the ledger lines and bills correctly.
+
+### Through the client
+
+`packages/tally/scripts/real-invoices.ts` repeats these: stock items, all four kinds with and without stock lines,
+in and out of the state, created, altered and deleted.
+
+- `Exempt`, `Nil Rated` and `Non-GST` are accepted as `TAXABILITY` and read back.
+- A new `GSTDETAILS.LIST` dated later, sent together with the older one as exported, leaves both in force from their
+  own dates.
+- On an alter, a party field sent **empty** (`STATENAME`, `PARTYGSTIN`, `GSTREGISTRATIONTYPE`, `PLACEOFSUPPLY`) is
+  cleared, and so is an empty `REFERENCEDATE`. One not sent is kept.
+- Changing the party with `PARTYLEDGERNAME`, the party fields and the ledger lines works on an invoice made by import,
+  which holds no buyer address.
+- A changed stock line or ledger line rebuilt without GST details is filled in again by Tally.
+- Stock lines hold `GSTRATEINFERAPPLICABILITY` and `GSTHSNINFERAPPLICABILITY` elements that are **empty** in places.
+  Only a value other than `As per Masters/Company` means somebody typed the GST details.
 
 ### Alter and delete
 
