@@ -80,16 +80,21 @@ choices and the Explorer restart were messages posted to the icon's own hidden w
 | Making a patch | about 1 minute |
 | App unavailable during an update | about 6 seconds |
 
+## Tried by the owner
+
+Reported on 1 January 2027 for `0.1.0`: the installer run by hand, the icon with a real mouse and keyboard and dragged
+out of `^`, the start at the next sign-in, and the shortcut keys in the browser. It also works on a second PC with a
+licensed TallyPrime.
+
 ## Not proven
 
 - Signing with the USB token, timestamps, and the checks `release` makes on signed files.
 - A real GitHub release: the download from Actions, `gh attestation verify`, and updating from GitHub. The separate
   attest job has not run.
-- The installer run by hand (not silent), removal from Windows Settings, the message shown at uninstall, and the start
-  at the next sign-in. Windows SmartScreen and antivirus programs with a signed installer.
-- A PC other than the development PC. AI apps other than OpenCode with an installed copy and a real Tally.
-- The icon near the clock: a real mouse click and keyboard use, the icon appearing at sign-in, a real Explorer
-  restart, and screens at other scalings than 125%.
+- Removal from Windows Settings, and the message shown at uninstall.
+- Windows SmartScreen and antivirus programs with a signed installer.
+- AI apps other than OpenCode with an installed copy and a real Tally.
+- The icon near the clock after a real Explorer restart, and on screens at other scalings than 125%.
 
 To repeat an install test, build with `OTM_BUILD` (see `update/build.ts`): another app id, data folder, start entry
 and port, a folder as update source, `"signer": ""` and `"quiet": true`. Put a dead or fake Tally port in the test data

@@ -5,7 +5,7 @@ Changes that matter to users are listed here.
 ## 0.1.0
 
 Beta 1, for invited testers. The installer is not signed, and there is no public download. It has been
-tried with TallyPrime in Education mode and with one AI app (OpenCode).
+tried with TallyPrime, licensed and in Education mode, and with one AI app (OpenCode).
 
 - AI apps can read reports, ledger statements, outstanding amounts and entries from TallyPrime.
 - AI apps can prepare journal, payment, receipt and contra entries and ledgers, including changes

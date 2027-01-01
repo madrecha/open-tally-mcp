@@ -22,16 +22,15 @@ State at the last update of this file; `git log` shows what came after.
 - The approval PIN does not protect company notes. A forgotten PIN is reset with Windows sign-in.
 - Rejected entries appear in the Log, marked Rejected.
 
-**Beta 1 installer:** built from `d2affde` and checked, not yet run by the owner. Left: the owner's hand check, then
-they hand it to testers.
+**Beta 1 (`0.1.0`): passed the owner's checks.** On 1 January 2027 the owner reported that all the hand checks passed,
+and that it also works on another PC with a licensed TallyPrime.
+
+**Next: `0.2.0`, before Beta 2.** It holds fixes the owner will list. Beta 2 work waits until then.
 
 **Beta 2:** GST sales and purchase, stock items, and our skill served through the MCP Skills extension (SEP-2640).
 
 **Later:** signing and a GitHub release, more accuracy tests, other AI apps, Windows 10, Remote Desktop, company
 accounts, other screen scalings, sign-in by Windows password for the PIN reset.
-
-**Still to be tried by hand by the owner:** the icon with a real mouse and keyboard, dragging it out of `^`, sign out and
-in, the installer run by hand, shortcut keys in Edge or Chrome.
 
 **Review and push**
 - Test a clean clone: `bun install --frozen-lockfile`, then the four checks and `bun run build:web`, in parallel.
@@ -146,6 +145,5 @@ Carry into wave 2:
 
 ## Needed from the owner
 
-- Licensed TallyPrime at the office, for write tests on normal dates.
 - Details of the signing tool and USB token from the colleague who releases Pulse.
 - API keys or local models for the accuracy tests, when wave 3 starts.

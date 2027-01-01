@@ -1,8 +1,8 @@
 # Open Tally MCP: user guide
 
-> **Beta 1 (version 0.1.0), for invited testers.** There is no public download. It has been tried with TallyPrime in
-> Education mode and with one AI app (OpenCode). Parts marked *(not tried yet)* have not been tried on a real PC. Use it
-> with a copy of your company, not your live books, and keep your own Tally backup.
+> **Beta 1 (version 0.1.0), for invited testers.** There is no public download. It has been tried with TallyPrime,
+> licensed and in Education mode, and with one AI app (OpenCode). Parts
+> marked *(not tried yet)* have not been tried on a real PC. Use it with a copy of your company, not your live books, and keep your own Tally backup.
 
 All names and figures here are made up.
 
@@ -41,7 +41,6 @@ If Tally is in **Education mode**, it takes entries dated only the 1st, 2nd or 3
 
 1. Run the installer. It installs for your Windows user only; no administrator password is needed.
 2. The Open Tally MCP page opens in your browser. If it does not, start **Open Tally MCP** from the Start menu.
-   *(Running the installer by hand has not been tried yet.)*
 
 The Beta 1 installer is not signed. Windows may say "Windows protected your PC" and show an unknown publisher. Go on
 (**More info**, then **Run anyway**) only if you got the installer directly from the person who invited you. Later
@@ -59,15 +58,13 @@ restart the program.
 The program keeps running in the background, with a small icon (a T-shaped account) near the Windows clock.
 
 Windows often hides new icons behind the **^** arrow. To keep it in view, click **^** and drag the icon down beside
-the clock. *(Dragging it has not been tried yet.)*
+the clock.
 
 - **Red dot:** an entry waits for your approval, or an entry was not finished. The icon itself shows no number.
 - **Hold the mouse over it** to read how many, and whether **Tally is not connected**.
 - **Click** it to open the page: **Approvals** if an entry is waiting or not finished, otherwise **Home**.
 - **Right-click** for **Open**, **Entries waiting (2)**, **1 entry was not finished** (each only when there are
   any), **Check for updates** and **Quit**.
-
-*(A real mouse click and keyboard use of the icon have not been tried yet.)*
 
 On the web page, the number beside **Approvals** in the menu counts waiting entries and entries not finished together.
 
@@ -267,7 +264,7 @@ The program also looks these up by itself once Tally answers.
 
 ## Keys
 
-Press **?** or **F1** on the page for the full list. *(The keys have not been tried in Chrome or Edge on Windows yet.)*
+Press **?** or **F1** on the page for the full list.
 
 | Key | What it does |
 |---|---|

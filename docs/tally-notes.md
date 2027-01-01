@@ -1,8 +1,8 @@
 # TallyPrime over XML: what was observed
 
-Proved against a real TallyPrime in **Education mode**, on a disposable company, in January 2027. Nothing here has been
-checked on a licensed Tally yet. `packages/tally/scripts/real-check.ts` repeats the main checks; see `AGENTS.md` for
-the rules before running it.
+Proved against a real TallyPrime in **Education mode**, on a disposable company, in January 2027. The app has since
+worked with a licensed TallyPrime (owner's report), but the checks here have not been repeated one by one on it.
+`packages/tally/scripts/real-check.ts` repeats the main checks; see `AGENTS.md` for the rules before running it.
 
 ## Do not send: these stopped Tally
 
