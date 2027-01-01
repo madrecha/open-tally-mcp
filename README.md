@@ -19,13 +19,15 @@ yet.
 
 - Runs on the Windows computer where TallyPrime is, with a web page for setup, approvals and the log.
 - Lets you ask an AI app for reports, ledger statements, outstanding amounts and entries.
-- Lets the AI app prepare journal, payment, receipt and contra entries and ledgers, including changes
-  and deletions, which are checked before anything happens.
+- Lets the AI app prepare journal, payment, receipt and contra entries, GST sales, purchases, credit
+  notes and debit notes, ledgers and stock items, including changes and deletions, which are checked
+  before anything happens.
 - Keeps a log of what was added, changed or deleted.
 - Keeps short notes about how each company does its books, such as "Petrol goes to Vehicle Expenses".
   A note suggested by an AI is not used until you accept it.
 
-GST sales and purchases and adding or changing stock items are planned for a later version.
+GST amounts are given by you or the AI app and checked against the rates in Tally. Reverse charge,
+exports, SEZ, e-invoices, e-way bills, batches and multiple godowns are not handled.
 
 ### The three modes
 

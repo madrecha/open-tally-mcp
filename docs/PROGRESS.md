@@ -152,7 +152,15 @@ Carry into wave 2:
 2. Accuracy tests with small cloud, local and open models.
 4. User documentation, then a security review.
 
-**Later:** Beta 2 adds GST sales/purchase and stock items.
+## Beta 2 (0.3.0): started 1 January 2027
+
+GST sales, purchases, credit and debit notes, stock items, skills over MCP (#16) and the draft link fix (#11).
+- Built and reviewed: shared contract, Tally client, server with MCP and skills, web page.
+- Tried on the real Tally through the client: all four kinds and stock items, created, changed and deleted.
+- In progress: the whole app on the real Tally, and the web page with the real server.
+- Not tried: licensed Tally, accounts integrated with inventory, changing invoices typed on Tally's screens, a real AI
+  app or the built EXE with the new features. Refusals of SEZ, reverse charge, export, batches and godowns were tried
+  only with the fake Tally.
 
 ## Needed from the owner
 

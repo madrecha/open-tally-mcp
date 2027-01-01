@@ -12,13 +12,14 @@ Open Tally MCP runs on your Windows computer beside TallyPrime. An AI app (a cha
 
 - read trial balance, profit and loss, balance sheet and stock summary, ledger statements, amounts to be received
   or paid with their age, and entries;
-- prepare journal, payment, receipt and contra entries and ledgers, and changes and deletions of these, for you to
-  approve.
+- prepare journal, payment, receipt and contra entries, GST sales, purchases, credit notes and debit notes, ledgers and
+  stock items, and changes and deletions of these, for you to approve.
 
 It does **not** yet:
 
-- enter GST sales or purchase bills;
-- add or change stock items;
+- work out GST for you: you or the AI app give the amounts, and the program checks them;
+- make e-invoices or e-way bills, or enter reverse charge, export or SEZ invoices;
+- enter stock in batches, in compound units, or in a company with more than one godown;
 - work with Tally.ERP 9, on a Mac, or from a phone or a website;
 - back up your Tally data. Keep your own Tally backups.
 
@@ -42,7 +43,7 @@ If Tally is in **Education mode**, it takes entries dated only the 1st, 2nd or 3
 1. Run the installer. It installs for your Windows user only; no administrator password is needed.
 2. The Open Tally MCP page opens in your browser. If it does not, start **Open Tally MCP** from the Start menu.
 
-The Beta 1 installer is not signed. Windows may say "Windows protected your PC" and show an unknown publisher. Go on
+The installer is not signed. Windows may say "Windows protected your PC" and show an unknown publisher. Go on
 (**More info**, then **Run anyway**) only if you got the installer directly from the person who invited you. Later
 versions are meant to be signed by **Madrecha Solutions Private Limited**.
 
@@ -124,6 +125,28 @@ Change the mode on **Settings**, under **What may AI apps do?**
   **Companies**.
 - **Only entries made through this app** (same page) stops AI apps from changing or deleting what you entered in Tally
   yourself.
+
+## GST invoices and stock items
+
+Ask for a sale, purchase, credit note or debit note in plain words, giving the party, the items or the service, the
+amounts and the tax. The party, the ledgers, the stock items and their units must already be in Tally. You can ask the
+AI app to add a missing ledger or stock item first; add a missing unit in Tally.
+
+The program works out the party's total. It does not work out GST: it compares the GST given with the rates in Tally.
+A warning does not stop you, but read it before you approve:
+
+| Warning | What to do |
+|---|---|
+| The GST differs from the rates in Tally, or it is IGST where CGST and SGST are due | Check the rate, the amounts and the place of supply. |
+| The GST could not be checked | A rate or a state is missing in Tally. Check the tax yourself. |
+| The voucher number is already used, or has more than 16 characters | Use another number. |
+| A ledger or item has no Cess valuation type, or a unit has no UQC | Set it in Tally **before** you approve. |
+
+Tally may otherwise mark the invoice as uncertain and leave it out of GST returns. Setting the missing detail afterwards
+does not clear an invoice already entered.
+
+An item line whose amount is not quantity x rate, less discount, is refused. Stock items can be added to an invoice only
+if it already has some, and not all can be removed: delete such an invoice and enter it again.
 
 ## Your name or team ID on entries
 
