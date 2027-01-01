@@ -105,7 +105,15 @@ describe.each(["modern", "legacy"] as const)("%s protocol", (era) => {
     const { tools } = await c.listTools();
     expect(tools.map((tool) => tool.name)).toEqual(ALL);
     const hints = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations]));
-    expect(hints.get_report).toMatchObject({ readOnlyHint: true });
+    const reading = ALL.filter((name) => !WRITES.includes(name) && name !== "suggest_company_note");
+    for (const name of reading) {
+      expect(hints[name]).toEqual({
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+    }
     expect(hints.delete_entry).toMatchObject({ destructiveHint: true, idempotentHint: true });
     expect(hints.save_voucher).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     const result = await c.callTool({
