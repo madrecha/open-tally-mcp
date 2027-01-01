@@ -1,5 +1,5 @@
 /** MCP over HTTP: protocol 2026-07-28, and the older `initialize` handshake current apps use. */
-import { createMcpHandler, Server, type McpServerFactory } from "@modelcontextprotocol/server";
+import { createMcpHandler, McpServer, type McpServerFactory } from "@modelcontextprotocol/server";
 import { resolveMode, stripHidden } from "@otm/shared";
 import { TallyError, type TallyErrorCode } from "@otm/tally";
 import { Hono } from "hono";
@@ -9,7 +9,7 @@ import { READ_DEADLINE_MS, type Call } from "./call.ts";
 import { ToolError } from "./errors.ts";
 import { Args } from "./input.ts";
 import { localToday } from "./period.ts";
-import { INSTRUCTIONS, PROMPTS } from "./skills.ts";
+import { INSTRUCTIONS, loadSkills, PROMPTS } from "./skills.ts";
 import { redactMessage, Shown } from "./text.ts";
 import type { Tool } from "./tool.ts";
 import { READ_TOOLS } from "./read.ts";
@@ -20,6 +20,8 @@ export const TOOLS: readonly Tool[] = [...READ_TOOLS, ...WRITE_TOOLS, ...OTHER_T
 export interface McpOptions {
   /** Today as YYYY-MM-DD; for tests. */
   today?: () => string;
+  /** The skill to serve over MCP; for tests. */
+  skillFiles?: Readonly<Record<string, string>>;
 }
 
 const NEXT: Partial<Record<TallyErrorCode, string>> = {
@@ -76,11 +78,19 @@ function decodeHeader(value: string): string {
 export function createMcpRoutes(ctx: AppContext, options: McpOptions = {}): Hono {
   const today = options.today ?? (() => localToday());
 
-  const factory: McpServerFactory = (context) => {
-    const server = new Server(
+  // Read and hashed once; every request's server shares it.
+  const skills = loadSkills(options.skillFiles);
+
+  const factory: McpServerFactory = async (context) => {
+    const catalog = await skills;
+    // `McpServer` only because the skills extension needs one. Tools and prompts are handled on the
+    // server inside it, so their capabilities are declared there and not to `McpServer`.
+    const mcp = new McpServer(
       { name: "open-tally-mcp", title: "Open Tally MCP", version: ctx.version },
-      { capabilities: { tools: {}, prompts: {} }, instructions: INSTRUCTIONS },
+      { instructions: INSTRUCTIONS, extensions: catalog ? [catalog] : [] },
     );
+    const { server } = mcp;
+    server.registerCapabilities({ tools: {}, prompts: {} });
 
     server.setRequestHandler("tools/list", async () => {
       const writes = await writesOffered(ctx);
@@ -146,7 +156,7 @@ export function createMcpRoutes(ctx: AppContext, options: McpOptions = {}): Hono
         ],
       };
     });
-    return server;
+    return mcp;
   };
 
   const handler = createMcpHandler(factory);

@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Client } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { PROOF_PATH, proofOf, proveListener } from "../connection.ts";
 import { runBridge } from "./bridge.ts";
+import { SKILL_FILES } from "./skills.ts";
 
 const folders: string[] = [];
 const clients: Client[] = [];
@@ -82,6 +84,23 @@ test.each(["modern", "legacy", "auto"] as const)(
     await Bun.sleep(200);
     expect(await statement(client)).toContain("Closing balance");
     expect(starts(folder)).toHaveLength(2);
+  },
+  30_000,
+);
+
+test.each(["modern", "legacy", "auto"] as const)(
+  "%s client: gets the skill through the bridge",
+  async (era) => {
+    const client = await connect(newFolder(), era);
+    expect(client.getServerCapabilities()?.extensions).toHaveProperty([
+      "io.modelcontextprotocol/skills",
+    ]);
+    const skills = new SkillsClient(client);
+    const [skill] = (await skills.list()).skills;
+    expect((await skills.get(skill!.uri)).skill).toEqual(skill!);
+    for (const [name, text] of Object.entries(SKILL_FILES)) {
+      expect((await skills.read(skill!, `skill://open-tally/${name}`)).text).toBe(text);
+    }
   },
   30_000,
 );
