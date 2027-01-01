@@ -38,8 +38,9 @@ export const TALLY_TYPES: Record<InvoiceType, string> = {
 
 /** Said after posting when Tally has marked the entry so. */
 export const GST_UNCERTAIN =
-  "Tally marks this entry GST-uncertain, so it will be left out of GST returns. Check the GST " +
-  "details (including Cess) of the ledgers, items and units used, and correct the entry in Tally.";
+  "Tally marks this entry GST-uncertain, so it will be left out of GST returns. Check its tax " +
+  "amounts and number, and the GST details (including Cess) of the ledgers, items and units used. " +
+  "Then correct the entry in Tally.";
 
 const NUMBER_SEARCH_MS = 15_000;
 
