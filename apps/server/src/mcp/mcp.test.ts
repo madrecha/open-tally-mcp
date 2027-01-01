@@ -317,6 +317,34 @@ describe("reading", () => {
     expect(await fails("search_vouchers", { from: "1 April" })).toContain("has no year");
   });
 
+  test("search can list the latest entries first, with the same totals", async () => {
+    for (let i = 1; i <= 55; i++) {
+      t.fake.addVoucher({
+        date: i <= 30 ? "2026-06-01" : "2026-07-02",
+        type: "Payment",
+        number: `N${i}`,
+        lines: [
+          { ledger: "Rent", amount: -100_00 },
+          { ledger: "Cash", amount: 100_00 },
+        ],
+      });
+    }
+    const numbers = (text: string) => [...text.matchAll(/"Payment" "([^"]+)"/g)].map((m) => m[1]);
+    const oldest = await ok("search_vouchers", { ledger: "rent" });
+    expect(oldest).toContain("oldest first");
+    expect(numbers(oldest).slice(0, 2)).toEqual(["1", "N1"]);
+
+    const newest = await ok("search_vouchers", { ledger: "rent", order: "latest" });
+    expect(newest).toContain("newest first");
+    expect(numbers(newest).slice(0, 2)).toEqual(["N55", "N54"]);
+    const rest = await ok("search_vouchers", { ledger: "rent", order: "newest", page: 2 });
+    expect(numbers(rest)).toEqual(["N5", "N4", "N3", "N2", "N1", "1"]);
+
+    const totals = (text: string) => /Their totals.*\n.*/.exec(text)![0];
+    expect(totals(newest)).toBe(totals(oldest));
+    expect(await fails("search_vouchers", { order: "sideways" })).toContain("oldest, newest");
+  });
+
   test("a party that is not in the books is said to be so", async () => {
     // By ledger name: refused before any entry is read.
     t.fake.requests.length = 0;

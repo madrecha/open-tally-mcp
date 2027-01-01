@@ -94,6 +94,19 @@ describe("long periods", () => {
     expect([all.vouchers.length, all.total, all.complete]).toEqual([1, 3, true]);
   });
 
+  test("read the latest first when asked, and stop on them", async () => {
+    const search = {
+      from: "2020-04-01",
+      to: "2025-12-31",
+      limit: 1,
+      order: "newestFirst",
+    } as const;
+    const first = await client.searchVouchers(C, search);
+    expect([first.vouchers[0]?.date, first.stoppedBy]).toEqual(["2025-04-10", "limit"]);
+    const all = await client.searchVouchers(C, { ...search, limit: 10, allMatches: true });
+    expect(all.vouchers.map((v) => v.date)).toEqual(["2025-04-10", "2022-06-15", "2020-04-01"]);
+  });
+
   test("stop at the deadline or when aborted", async () => {
     const period = { from: "2020-04-01", to: "2025-12-31" };
     const late = await client.searchVouchers(C, period, { deadlineMs: 0 });

@@ -14,6 +14,8 @@
   `April 2026`, `FY 2025-26`, `1 Apr 2026 to 30 Jun 2026`.
 - Without a period you get this financial year. The result says which dates were used.
 - For "how much did we pay for X", call `search_vouchers` with `ledger`. It gives the totals.
+- For recent entries ("the last 5 payments"), call `search_vouchers` with `order: "newest"`. It
+  searches this financial year unless you give a period.
 - On the balance sheet and profit and loss, indented lines are parts of the line above.
 - The stock summary can differ from the closing stock in the profit and loss. Never present one
   as the other.

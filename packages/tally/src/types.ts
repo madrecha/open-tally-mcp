@@ -155,6 +155,11 @@ export interface VoucherSearch {
   /** Default 50. Reading stops once `offset + limit` matches are found. */
   limit?: number;
   offset?: number;
+  /**
+   * `newestFirst` reads and returns the latest entries first, so that a search Tally was too slow
+   * to finish still holds the latest ones. Default `oldestFirst`.
+   */
+  order?: "oldestFirst" | "newestFirst";
   /** Read the whole period even after the page is full, so `total` covers all of it. */
   allMatches?: boolean;
 }

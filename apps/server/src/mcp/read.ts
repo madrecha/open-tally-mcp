@@ -604,7 +604,8 @@ const searchVouchers: Tool = {
   description:
     "Find vouchers (entries) by period, ledger or party, type, amount or words, with totals. " +
     "Without a period it searches this financial year. Ask for several years only if the user " +
-    'wants them: that is slow for Tally. Example: {"ledger": "Rent", "period": "last quarter"}.',
+    'wants them: that is slow for Tally. For the latest entries give "order": "newest". ' +
+    'Example: {"ledger": "Rent", "period": "last quarter"}.',
   write: false,
   annotations: readOnly,
   properties: {
@@ -617,6 +618,7 @@ const searchVouchers: Tool = {
     amount: textField("Exact voucher total in rupees."),
     min_amount: textField("Smallest total."),
     max_amount: textField("Largest total."),
+    order: choiceField(["oldest", "newest"], '"oldest" first if left out.'),
     company: companyField,
     page: pageField,
   },
@@ -630,6 +632,11 @@ const searchVouchers: Tool = {
     const text = args.text("text");
     const ledgerName = args.text("ledger");
     const typeName = args.text("voucher_type");
+    const order =
+      args.choice("order", {
+        oldest: ["old", "asc", "oldestfirst"],
+        newest: ["new", "latest", "recent", "desc", "newestfirst"],
+      }) ?? "oldest";
     const company = await findCompany(call, args.text("company"));
     const name = company.name;
     const ledger =
@@ -645,6 +652,7 @@ const searchVouchers: Tool = {
       ...(max === undefined ? {} : { maxPaise: max }),
       limit: Number.MAX_SAFE_INTEGER,
       allMatches: true,
+      order: order === "newest" ? ("newestFirst" as const) : ("oldestFirst" as const),
     };
     const found = await call.tally.searchVouchers(name, query, call.read);
     const { shown } = call;
@@ -679,9 +687,9 @@ const searchVouchers: Tool = {
       !found.complete && partial(found.covered),
       noLedger,
       found.complete
-        ? `${found.total} entries in ${shown.text(name)}, ${span(range)}, oldest first. ` +
+        ? `${found.total} entries in ${shown.text(name)}, ${span(range)}, ${order} first. ` +
             `Their totals add up to ${rupees(total)}.`
-        : `${found.total} entries found so far in ${shown.text(name)}, oldest first. They add up ` +
+        : `${found.total} entries found so far in ${shown.text(name)}, ${order} first. They add up ` +
             `to ${rupees(total)}, which is NOT the total for ${span(range)}.`,
       ledger !== undefined &&
         `On ${shown.text(ledger)} in these entries: debit ${rupees(debit)}, credit ${rupees(credit)}.`,

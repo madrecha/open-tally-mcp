@@ -246,8 +246,8 @@ export class TallyReader {
   }
 
   /**
-   * Gives `take` the vouchers dated `from` to `to`, oldest first, a chunk at a time, until it
-   * returns `true` or the budget runs out.
+   * Gives `take` the vouchers dated `from` to `to`, a chunk at a time in `order`, until it returns
+   * `true` or the budget runs out.
    */
   async #vouchers(
     company: CompanyInfo,
@@ -255,6 +255,7 @@ export class TallyReader {
     budget: Budget,
     take: (vouchers: VoucherSummary[]) => boolean,
     extra?: string,
+    order: "oldestFirst" | "newestFirst" = "oldestFirst",
   ): Promise<Completeness> {
     const books = monthStart(company.booksFrom);
     const from = period.from > books ? period.from : books;
@@ -265,7 +266,7 @@ export class TallyReader {
         from,
         to: period.to,
         lastEntry: company.lastEntry,
-        order: "oldestFirst",
+        order,
         firstMonths: 1,
         maxMonths: 12,
       },
@@ -280,11 +281,10 @@ export class TallyReader {
             filter: extra === undefined ? range : `${range} AND ${extra}`,
           }),
         );
-        return take(
-          reportVouchers(xml)
-            .filter((v) => v.date >= chunk.from && v.date <= chunk.to)
-            .toSorted((a, b) => a.date.localeCompare(b.date) || a.masterId - b.masterId),
-        );
+        const vouchers = reportVouchers(xml)
+          .filter((v) => v.date >= chunk.from && v.date <= chunk.to)
+          .toSorted((a, b) => a.date.localeCompare(b.date) || a.masterId - b.masterId);
+        return take(order === "newestFirst" ? vouchers.toReversed() : vouchers);
       },
     );
     // Before the books began there is nothing to miss.
@@ -330,6 +330,7 @@ export class TallyReader {
         return !search.allMatches && total >= offset + limit;
       },
       voucherType === undefined ? undefined : `$VoucherTypeName = ${tdlString(voucherType)}`,
+      search.order,
     );
     return { vouchers: found, total, totalPaise, ...completeness };
   }
