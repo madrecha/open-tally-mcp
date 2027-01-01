@@ -281,6 +281,24 @@ describe("invoices", () => {
     expect(imports(h.fake)).toBe(sent);
   });
 
+  test("an entry Tally marks GST-uncertain is not shown as simply saved", async () => {
+    direct();
+    await ok("save_voucher", sale({ voucher_number: "S-9" }));
+    expect(newest().tallyResult).toMatchObject({ ok: true });
+    // Tally marks a number used twice.
+    await ok(
+      "save_voucher",
+      sale({
+        voucher_number: "S-9",
+        items: [widget({ quantity: 3, amount: 300 })],
+        taxes: halves(27),
+      }),
+    );
+    const posted = drafts().find((d) => d.tallyResult?.ok === false)!;
+    expect(posted.status).toBe("posted");
+    expect(posted.tallyResult?.message).toContain("GST-uncertain");
+  });
+
   test("a voucher number already used is warned about", async () => {
     direct();
     await ok("save_voucher", sale({ voucher_number: "S-9" }));

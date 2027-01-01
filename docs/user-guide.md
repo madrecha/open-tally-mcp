@@ -219,7 +219,7 @@ its result:
 | Result | Meaning |
 |---|---|
 | **Saved in Tally** | It is in Tally. |
-| **Saved, check in Tally** | It is in Tally, but Tally saved something differently from what was asked. Look at it there. |
+| **Saved, check in Tally** | It is in Tally, but Tally saved something differently from what was asked, or marks the invoice GST-uncertain. Look at it there. |
 | **Not saved** | It is not in Tally. The record says why. |
 | **Not finished** | It is not known whether it is in Tally. See [An entry is not finished](#an-entry-is-not-finished). |
 | **Rejected** | You turned it down. It was not saved in Tally. The record shows your reason, if you gave one, and which AI app asked. |

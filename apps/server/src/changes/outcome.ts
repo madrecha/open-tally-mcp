@@ -20,7 +20,14 @@ import { stockChanges, stockMatches } from "./stock.ts";
  * else, so nothing more may be sent.
  */
 export type Finding =
-  | { state: "applied"; message: string; tallyId?: string; voucherNumber?: string }
+  | {
+      state: "applied";
+      message: string;
+      tallyId?: string;
+      voucherNumber?: string;
+      /** It is in Tally, but the user has to look at it there. */
+      check?: boolean;
+    }
   | { state: "absent" }
   | { state: "conflict"; message: string; tallyId?: string };
 
@@ -67,10 +74,12 @@ async function findVoucher(client: TallyClient, stored: StoredDraft): Promise<Fi
     if (!after) return { state: "absent" };
     const found = await client.getVoucher(draft.company, { requestId: draft.id, date: after.date });
     if (!found) return { state: "absent" };
+    const exact = voucherMatches(found.voucher, after);
     return {
       state: "applied",
+      check: !exact || found.gstUncertain === true,
       message:
-        (voucherMatches(found.voucher, after)
+        (exact
           ? "Posted to Tally."
           : "It is in Tally, but not exactly as asked. Check it in Tally.") +
         (found.gstUncertain ? ` ${GST_UNCERTAIN}` : ""),
@@ -98,6 +107,7 @@ async function findVoucher(client: TallyClient, stored: StoredDraft): Promise<Fi
   if (after && voucherMatches(found.voucher, after)) {
     return {
       state: "applied",
+      check: found.gstUncertain === true,
       message: found.gstUncertain ? `Changed in Tally. ${GST_UNCERTAIN}` : "Changed in Tally.",
       tallyId: found.tallyId,
       voucherNumber: found.voucherNumber,

@@ -383,7 +383,7 @@ export class Changes implements ChangeService {
     if (caveat !== undefined && finding.state !== "absent") {
       this.#finish(id, "unknown", "posted", result(false, caveat, finding));
     } else if (finding.state === "applied") {
-      this.#finish(id, "unknown", "posted", result(true, finding.message, finding));
+      this.#finish(id, "unknown", "posted", result(!finding.check, finding.message, finding));
     } else if (finding.state === "conflict") {
       this.#finish(id, "unknown", "failed", result(false, finding.message));
     } else if (!stored.draft.tallyResult?.notInTally) {
@@ -553,8 +553,10 @@ export class Changes implements ChangeService {
         draft.operation === "create"
           ? await client.createVoucher(company, after, { requestId: id })
           : await client.alterVoucher(company, targetId, after, options);
-      const message = done.saved.gstUncertain ? `${done.message} ${GST_UNCERTAIN}` : done.message;
-      return result(true, message, done);
+      // Shown as "Saved, check in Tally": a plain "Saved" would hide that it is left out of returns.
+      return done.saved.gstUncertain
+        ? result(false, `${done.message} ${GST_UNCERTAIN}`, done)
+        : result(true, done.message, done);
     }
     if (draft.target === "stock_item") {
       if (draft.operation === "delete") {
@@ -747,8 +749,11 @@ export class Changes implements ChangeService {
           dropped.map((what) => ({
             level: "error" as const,
             message:
-              `The ${what} cannot be removed here: Tally would keep it or take it from the ` +
-              "ledger again. Keep it, or change it in Tally.",
+              `The ${what} cannot be removed here: ` +
+              (draft.target === "stock_item"
+                ? "Tally would keep it. "
+                : "it would be taken from the party's ledger again. ") +
+              "Keep it, or change it in Tally.",
           })),
         );
       }
