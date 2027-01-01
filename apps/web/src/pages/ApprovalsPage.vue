@@ -231,9 +231,14 @@ watch(
   (wanted) => (tab.value = wanted === "history" ? "history" : "waiting"),
   { immediate: true },
 );
-watch([tab, company, historyStatus], () => {
-  if (tab.value === "history") loadHistory();
-});
+// At once too: a link or a reload can open the page on History, which is then already chosen here.
+watch(
+  [tab, company, historyStatus],
+  () => {
+    if (tab.value === "history") loadHistory();
+  },
+  { immediate: true },
+);
 
 const whenLoaded = () =>
   new Promise<void>((done) => {
