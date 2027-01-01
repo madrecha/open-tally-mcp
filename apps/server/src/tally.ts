@@ -59,3 +59,24 @@ export function tallyProvider(
     return current;
   };
 }
+
+/**
+ * Asks Tally for a very little, to notice that it was closed or has come back while nobody is
+ * using it. Never before the first real request, and never a second one while one is waiting.
+ */
+export function tallyWatch(tally: () => TallyConnection): () => Promise<void> {
+  let asking = false;
+  return async () => {
+    const { client, transport } = tally();
+    if (asking || transport.answering === null) return;
+    asking = true;
+    try {
+      await client.status();
+    } catch (failure) {
+      // The transport has noted what it says about Tally.
+      if (!(failure instanceof TallyError)) throw failure;
+    } finally {
+      asking = false;
+    }
+  };
+}

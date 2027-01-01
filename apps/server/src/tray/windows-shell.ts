@@ -22,12 +22,16 @@ const WM_TIMER = 0x113;
 const WM_DPICHANGED = 0x2e0;
 const NIN_SELECT = 0x400;
 const NIN_KEYSELECT = 0x401;
+const NIN_BALLOONUSERCLICK = 0x405;
 const NIM_ADD = 0;
 const NIM_MODIFY = 1;
 const NIM_DELETE = 2;
 const NIM_SETVERSION = 4;
 /** Message, picture, hover text, and show the hover text although the newer behaviour is on. */
 const FLAGS = 0x1 | 0x2 | 0x4 | 0x80;
+const NIF_INFO = 0x10;
+/** A warning picture, and nothing shown during Windows' quiet hours. */
+const NOTICE_LOOK = 0x2 | 0x80;
 const SM_CXSMICON = 49;
 const PUMP_MS = 100;
 /** How often an open menu checks that it still has a reason to be there. */
@@ -113,6 +117,7 @@ export async function windowsShell(
     if (message === WM_TRAY) {
       const event = Number(lParam & 0xffffn);
       if (event === NIN_SELECT || event === NIN_KEYSELECT) onEvent({ type: "select" });
+      else if (event === NIN_BALLOONUSERCLICK) onEvent({ type: "notice" });
       else if (event === WM_CONTEXTMENU) {
         const x = Number(BigInt.asIntN(16, wParam));
         const y = Number(BigInt.asIntN(16, wParam >> 16n));
@@ -227,6 +232,16 @@ export async function windowsShell(
       user32.PostMessageW(hwnd, WM_NULL, 0n, 0n);
       user32.DestroyMenu(menu);
       return choices[chosen - 1] ?? null;
+    },
+
+    notify({ title, text }) {
+      const data = iconData();
+      const view = viewOfBytes(data);
+      view.setUint32(20, FLAGS | NIF_INFO, true);
+      data.set(wide(text.slice(0, 255)), 304);
+      data.set(wide(title.slice(0, 63)), 820);
+      view.setUint32(948, NOTICE_LOOK, true);
+      shell32.Shell_NotifyIconW(NIM_MODIFY, data);
     },
 
     remove() {

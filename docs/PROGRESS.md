@@ -28,6 +28,9 @@ and that it also works on another PC with a licensed TallyPrime.
 **Next: `0.2.0`, before Beta 2.** It holds fixes the owner will list. Beta 2 work waits until then.
 - Done: ledger contact details (the seven fields of Tally's Contact Details), checked with our client on the real Tally
   in Education mode. Not yet tried from an AI app or by hand in the web page.
+- Done: links to Jamku PMS and Jamku Portal on the web page and README.
+- Done: Windows notification when Tally disconnects (issue #2). The owner chose a check every 30 seconds. The owner saw the popup from a trial script. Clicking it, and the
+  installed app noticing a closed Tally, have not been tried.
 
 **Beta 2:** GST sales and purchase, stock items, and our skill served through the MCP Skills extension (SEP-2640).
 

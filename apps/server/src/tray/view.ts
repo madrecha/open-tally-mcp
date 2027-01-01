@@ -9,7 +9,7 @@ export const TrayStatusSchema = z.object({
   waiting: z.int().nonnegative(),
   /** Entries that may or may not be in Tally. */
   unfinished: z.int().nonnegative(),
-  /** As seen at the last request that was made anyway; `unknown` before the first. */
+  /** As seen at the last request; `unknown` before the first. */
   tally: z.enum(["connected", "not_connected", "unknown"]),
 });
 export type TrayStatus = z.infer<typeof TrayStatusSchema>;
@@ -24,6 +24,23 @@ export const PAGE_PATHS: Record<Page, string> = {
 };
 
 export type Picture = "plain" | "waiting";
+
+export interface Notice {
+  title: string;
+  text: string;
+}
+
+/**
+ * What to say when the status goes from `before` to `now`: only that Tally has just been lost,
+ * once for each time. Waiting entries are normal work and never a reason.
+ */
+export function noticeOf(before: TrayStatus | null, now: TrayStatus): Notice | null {
+  if (before?.tally !== "connected" || now.tally !== "not_connected") return null;
+  return {
+    title: "Tally is not connected",
+    text: "Open TallyPrime and check that your company is open.",
+  };
+}
 
 export interface View {
   picture: Picture;

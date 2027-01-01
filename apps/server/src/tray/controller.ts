@@ -2,8 +2,8 @@
  * The icon's behaviour: keeps it in step with the background process, answers clicks, and removes
  * it when that process is gone. Windows and the network are passed in.
  */
-import { clickPage, menuOf, viewOf, type Choice, type MenuItem, type Page } from "./view.ts";
-import type { TrayStatus, View } from "./view.ts";
+import { clickPage, menuOf, noticeOf, viewOf } from "./view.ts";
+import type { Choice, MenuItem, Notice, Page, TrayStatus, View } from "./view.ts";
 
 export interface Shell {
   /** Puts the icon near the clock. `false` while the taskbar is not ready for it. */
@@ -17,6 +17,8 @@ export interface Shell {
    * itself once `gone` says so.
    */
   menu(items: MenuItem[], x: number, y: number, gone: () => boolean): Choice | null;
+  /** Shows a Windows notification from the icon. */
+  notify(notice: Notice): void;
   /** Removes the icon. */
   remove(): void;
 }
@@ -34,6 +36,8 @@ export type TrayEvent =
   /** A click, or Enter or Space on the icon. */
   | { type: "select" }
   | { type: "menu"; x: number; y: number }
+  /** A click on the notification. */
+  | { type: "notice" }
   /** Explorer has restarted and forgotten every icon. */
   | { type: "taskbar" };
 
@@ -82,8 +86,14 @@ export class TrayController {
     }
     if (this.#closed) return;
     this.#misses = 0;
+    const notice = noticeOf(this.#status, status);
     this.#status = status;
     this.#draw();
+    // After drawing: the notification comes from the icon, so it has to be there.
+    if (notice && this.#shown) {
+      this.#options.shell.notify(notice);
+      this.#options.trace?.(`notified: ${notice.title}`);
+    }
   }
 
   /** Adds the icon, or changes it when what it should show has changed. */
@@ -108,6 +118,8 @@ export class TrayController {
     if (event.type === "taskbar") {
       this.#shown = null;
       this.#draw();
+    } else if (event.type === "notice") {
+      this.#open("home");
     } else if (event.type === "select") {
       const now = (this.#options.now ?? Date.now)();
       const repeat = now - this.#openedAt < REPEAT_MS;

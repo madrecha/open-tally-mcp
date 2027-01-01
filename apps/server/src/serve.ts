@@ -22,6 +22,7 @@ import { openBrowser, showMessage } from "./desktop.ts";
 import { MAX_BODY_BYTES } from "./http/security.ts";
 import { logFile } from "./logfile.ts";
 import { dataDir } from "./paths.ts";
+import { tallyWatch } from "./tally.ts";
 import { TraySupervisor } from "./tray/supervisor.ts";
 import { PAGE_PATHS, type Page, type TrayStatus } from "./tray/view.ts";
 import { refreshBridge } from "./update/bridge-copy.ts";
@@ -38,6 +39,8 @@ const DAY = 24 * 60 * 60 * 1000;
 const UNKNOWN_CHECK_MS = 60_000;
 /** How often to see whether the icon near the clock is still there. */
 const ICON_CHECK_MS = 5000;
+/** How often to see whether Tally is still there, for the notification from the icon. */
+const TALLY_CHECK_MS = 30_000;
 /** How long a second start waits for the first to be ready. */
 const OTHER_COPY_WAIT_MS = 15_000;
 
@@ -230,6 +233,8 @@ async function start(
     if (icon) {
       inBackground(() => icon.start());
       setInterval(() => inBackground(() => icon.tick()), ICON_CHECK_MS);
+      const watch = tallyWatch(core.tally);
+      setInterval(() => inBackground(watch), TALLY_CHECK_MS);
     }
     const look = () => inBackground(() => updates.check());
     setTimeout(look, FIRST_UPDATE_CHECK_MS);

@@ -34,6 +34,7 @@ const shell: Shell = {
     whileMenuOpen();
     return isGone() ? null : choice;
   },
+  notify: ({ title }) => void calls.push(`notify ${title}`),
   remove: () => void calls.push("remove"),
 };
 
@@ -196,4 +197,28 @@ test("it goes after three unanswered requests, not after one", async () => {
   expect(controller.closed).toBe(false);
   await controller.tick();
   expect(controller.closed).toBe(true);
+});
+
+test("losing Tally notifies once, and again only after it has come back", async () => {
+  const notices = () => calls.filter((c) => c.startsWith("notify")).length;
+  const see = async (tally: TrayStatus["tally"], waiting = 0) => {
+    status = { ...status, tally, waiting };
+    await controller.tick();
+    return notices();
+  };
+  expect(await see("unknown")).toBe(0);
+  expect(await see("not_connected")).toBe(0);
+  expect(await see("connected")).toBe(0);
+  expect(await see("connected", 3)).toBe(0);
+  expect(await see("not_connected", 3)).toBe(1);
+  expect(await see("not_connected", 4)).toBe(1);
+  expect(await see("connected")).toBe(1);
+  expect(await see("not_connected")).toBe(2);
+});
+
+test("a click on the notification opens Home", async () => {
+  status = { ...status, waiting: 2 };
+  await controller.tick();
+  controller.handle({ type: "notice" });
+  expect(opened).toEqual(["home"]);
 });

@@ -173,11 +173,11 @@ export class FakeTally {
     return `${COMPANY_GUID}-${masterId.toString(16).padStart(8, "0")}`;
   }
 
-  /** Starts listening on a free port and returns it. */
-  start(): number {
+  /** Starts listening, by default on a free port, and returns the port. */
+  start(port = 0): number {
     this.#server = Bun.serve({
       hostname: "127.0.0.1",
-      port: 0,
+      port,
       fetch: (request) => this.#handle(request),
     });
     return this.#server.port ?? 0;

@@ -62,6 +62,9 @@ the clock.
 
 - **Red dot:** an entry waits for your approval, or an entry was not finished. The icon itself shows no number.
 - **Hold the mouse over it** to read how many, and whether **Tally is not connected**.
+- **A notification** appears once when Tally is closed or can no longer be reached. Click it to open **Home**. It
+  does not appear for entries waiting for approval. The program looks every half minute, after Tally has answered at
+  least once. It does not appear while Windows keeps notifications quiet.
 - **Click** it to open the page: **Approvals** if an entry is waiting or not finished, otherwise **Home**.
 - **Right-click** for **Open**, **Entries waiting (2)**, **1 entry was not finished** (each only when there are
   any), **Check for updates** and **Quit**.
