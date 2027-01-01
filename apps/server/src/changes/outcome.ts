@@ -2,14 +2,18 @@
 import {
   LedgerSchema,
   ledgerPostings,
+  StockItemSchema,
   VoucherSchema,
   type Ledger,
   type Voucher,
 } from "@otm/shared";
-import { TallyError, type TallyClient } from "@otm/tally";
+import type { TallyClient } from "@otm/tally";
 
 import type { StoredDraft } from "../store/drafts.ts";
-import { ledgerChanges, loose, signature } from "./inspect.ts";
+import { GST_UNCERTAIN } from "./invoice.ts";
+import { ledgerChanges, signature } from "./inspect.ts";
+import { loose } from "./shared.ts";
+import { stockChanges, stockMatches } from "./stock.ts";
 
 /**
  * `absent`: Tally is as before, so the change can be sent again. `conflict`: Tally holds something
@@ -33,14 +37,24 @@ export async function findInTally(client: TallyClient, stored: StoredDraft): Pro
     case "ledger":
       return findLedger(client, stored);
     case "stock_item":
-      throw new TallyError("unsupported", "Stock items cannot be looked up yet.");
+      return findStockItem(client, stored);
   }
 }
 
 function voucherMatches(found: Voucher | null, wanted: Voucher): boolean {
   if (!found) return false;
   const key = (v: Voucher): string =>
-    [v.date, v.narration ?? "", v.reference ?? "", signature(ledgerPostings(v))].join("\n\n");
+    [
+      v.date,
+      v.narration ?? "",
+      v.reference ?? "",
+      signature(ledgerPostings(v)),
+      // Not the rate: Tally keeps it to two decimals.
+      (v.items ?? [])
+        .map((i) => `${loose(i.item)} ${i.quantity} ${loose(i.unit)} ${i.amountPaise}`)
+        .toSorted()
+        .join("\n"),
+    ].join("\n\n");
   return key(found) === key(wanted);
 }
 
@@ -55,9 +69,11 @@ async function findVoucher(client: TallyClient, stored: StoredDraft): Promise<Fi
     if (!found) return { state: "absent" };
     return {
       state: "applied",
-      message: voucherMatches(found.voucher, after)
-        ? "Posted to Tally."
-        : "It is in Tally, but not exactly as asked. Check it in Tally.",
+      message:
+        (voucherMatches(found.voucher, after)
+          ? "Posted to Tally."
+          : "It is in Tally, but not exactly as asked. Check it in Tally.") +
+        (found.gstUncertain ? ` ${GST_UNCERTAIN}` : ""),
       tallyId: found.tallyId,
       voucherNumber: found.voucherNumber,
     };
@@ -82,7 +98,7 @@ async function findVoucher(client: TallyClient, stored: StoredDraft): Promise<Fi
   if (after && voucherMatches(found.voucher, after)) {
     return {
       state: "applied",
-      message: "Changed in Tally.",
+      message: found.gstUncertain ? `Changed in Tally. ${GST_UNCERTAIN}` : "Changed in Tally.",
       tallyId: found.tallyId,
       voucherNumber: found.voucherNumber,
     };
@@ -152,6 +168,48 @@ async function findLedger(client: TallyClient, stored: StoredDraft): Promise<Fin
   }
   // Not there under the new name: a rename that did not happen leaves the old one.
   const old = await client.getLedger(draft.company, draft.targetId ?? "");
+  if (old && old.tallyId === tallyKey && old.alterId === alterId) return { state: "absent" };
+  return { state: "conflict", message: CHANGED };
+}
+
+async function findStockItem(client: TallyClient, stored: StoredDraft): Promise<Finding> {
+  const { draft, alterId, tallyKey } = stored;
+  if (draft.target !== "stock_item") throw new Error("Not a stock item.");
+  const { company } = draft;
+
+  if (draft.operation === "delete") {
+    const found = await client.getStockItem(company, draft.targetId ?? "");
+    if (!found || found.tallyId !== tallyKey) {
+      return { state: "applied", message: "Stock item deleted from Tally." };
+    }
+    return found.alterId === alterId
+      ? { state: "absent" }
+      : { state: "conflict", message: CHANGED };
+  }
+
+  const after = StockItemSchema.parse(draft.after);
+  const found = await client.getStockItem(company, after.name);
+  if (draft.operation === "create") {
+    if (!found || loose(found.name) !== loose(after.name)) return { state: "absent" };
+    return stockMatches(found.item, after)
+      ? { state: "applied", message: "Stock item created in Tally.", tallyId: found.tallyId }
+      : {
+          state: "conflict",
+          message: "Tally has a stock item of this name with other details. Check it in Tally.",
+          tallyId: found.tallyId,
+        };
+  }
+
+  const before = StockItemSchema.parse(draft.before);
+  if (found && found.tallyId === tallyKey) {
+    if (found.alterId === alterId) return { state: "absent" };
+    if (stockMatches(found.item, stockChanges(before, after))) {
+      return { state: "applied", message: "Stock item changed in Tally.", tallyId: found.tallyId };
+    }
+    return { state: "conflict", message: CHANGED };
+  }
+  // Not there under the new name: a rename that did not happen leaves the old one.
+  const old = await client.getStockItem(company, draft.targetId ?? "");
   if (old && old.tallyId === tallyKey && old.alterId === alterId) return { state: "absent" };
   return { state: "conflict", message: CHANGED };
 }

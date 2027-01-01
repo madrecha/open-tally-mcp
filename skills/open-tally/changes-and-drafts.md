@@ -18,3 +18,5 @@ Changing an entry:
 - Check a draft with `get_draft`.
 - Never send the same change twice. If the result is UNKNOWN, search first and tell the user.
 - Never send back a value shown as `[hidden]`. Leave that field out.
+- Invoices: see GST invoices. Stock items are changed with `save_master` and
+  `"kind": "stock_item"`.

@@ -11,6 +11,7 @@ import {
 
 import changes from "../../../../skills/open-tally/changes-and-drafts.md" with { type: "text" };
 import companyNotes from "../../../../skills/open-tally/company-notes.md" with { type: "text" };
+import gst from "../../../../skills/open-tally/gst-invoices.md" with { type: "text" };
 import ledgers from "../../../../skills/open-tally/finding-ledgers.md" with { type: "text" };
 import reports from "../../../../skills/open-tally/reading-reports.md" with { type: "text" };
 import skill from "../../../../skills/open-tally/SKILL.md" with { type: "text" };
@@ -21,6 +22,7 @@ export const SKILL_FILES: Readonly<Record<string, string>> = {
   "SKILL.md": skill,
   "finding-ledgers.md": ledgers,
   "choosing-a-voucher.md": vouchers,
+  "gst-invoices.md": gst,
   "reading-reports.md": reports,
   "changes-and-drafts.md": changes,
   "company-notes.md": companyNotes,
@@ -61,6 +63,7 @@ const prompt = (name: string, description: string, text: string) => ({ name, des
 export const PROMPTS = [
   prompt("finding-ledgers", "How to find the right ledger", ledgers),
   prompt("choosing-a-voucher", "Which voucher type to use", vouchers),
+  prompt("gst-invoices", "Sales, purchase, credit and debit notes with GST", gst),
   prompt("reading-reports", "How to read reports and periods", reports),
   prompt("changes-and-drafts", "Adding, changing and deleting; drafts", changes),
   prompt("company-notes", "Using and suggesting company notes", companyNotes),

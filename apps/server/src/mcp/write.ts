@@ -3,15 +3,15 @@
  * draft or posts according to the mode. Nothing here can approve a draft or change a setting.
  */
 import {
+  isInvoice,
   LedgerSchema,
   NOTE_MAX_LENGTH,
   oneLine,
   resolveMode,
   VoucherSchema,
   VoucherTypeSchema,
-  type AccountingVoucherType,
-  type BillReference,
-  type BillType,
+  StockItemSchema,
+  type StockItem,
   type Draft,
   type Ledger,
   type ValidationMessage,
@@ -21,7 +21,7 @@ import {
   CONTACT_FIELDS,
   type ContactField,
 } from "@otm/shared";
-import type { GroupInfo, LedgerInfo } from "@otm/tally";
+import { TallyError, type GroupInfo, type LedgerInfo } from "@otm/tally";
 
 import { entryId, findCompany, findNamed, findVoucherById, nearNames, type Call } from "./call.ts";
 import type { ChangeOutcome, ChangeRequest } from "../changes/types.ts";
@@ -29,20 +29,16 @@ import { ToolError } from "./errors.ts";
 import { Args } from "./input.ts";
 import { showDate } from "./period.ts";
 import { amount, entryName, redactMessage, rupees } from "./text.ts";
+import { buildInvoice, INVOICE_CHOICES, itemText, partyText, readInvoiceInput } from "./invoice.ts";
+import { BILL_TYPES, billFor, keptBills, readLine, STOPPED, written } from "./lines.ts";
 import { choiceField, companyField, readOnly, textField, type Tool } from "./tool.ts";
 
-/** What `save_voucher` offers. It does not take GST invoices yet. */
-const VOUCHER_TYPES: Record<AccountingVoucherType, readonly string[]> = {
+const VOUCHER_TYPES: Record<VoucherType, readonly string[]> = {
+  ...INVOICE_CHOICES,
   journal: ["journalvoucher"],
   payment: ["paymentvoucher"],
   receipt: ["receiptvoucher"],
   contra: ["contravoucher"],
-};
-const BILL_TYPES: Record<BillType, readonly string[]> = {
-  new: ["newref"],
-  against: ["againstref", "agstref", "agst"],
-  advance: [],
-  on_account: ["onaccount"],
 };
 const METHODS = {
   cheque: ["check", "chq"],
@@ -58,21 +54,6 @@ const CASH_GROUPS = ["Cash-in-Hand", ...BANK_GROUPS];
 const PARTY_GROUPS = ["Sundry Debtors", "Sundry Creditors"];
 
 const write = { readOnlyHint: false, openWorldHint: false };
-
-/** Said for our own checks, so that a model does not report that Tally refused. */
-const STOPPED = "NOT SAVED. Open Tally MCP stopped this, and nothing was sent to Tally.";
-
-/** Text that will be written to Tally. A hidden value sent back would overwrite the real one. */
-function written(args: Args, key: string): string | undefined {
-  const value = args.text(key);
-  if (value?.includes("[hidden")) {
-    throw new ToolError(
-      `"${key}" holds "[hidden]", which would replace the real value in Tally. Leave the field ` +
-        "out to keep what is there.",
-    );
-  }
-  return value;
-}
 
 async function writableCompany(call: Call, name: string | undefined): Promise<string> {
   const company = (await findCompany(call, name)).name;
@@ -177,17 +158,13 @@ async function submit(
   );
 }
 
-function voucherSummary(call: Call, voucher: Voucher): string[] {
+function voucherSummary(call: Call, voucher: Voucher, companyState?: string): string[] {
   const { shown } = call;
   return [
-    `${voucher.type} voucher dated ${showDate(voucher.date)}`,
-    ...(voucher.party ? [`party: ${shown.text(voucher.party.ledger)}`] : []),
-    ...(voucher.items ?? []).map(
-      (i) =>
-        `- item ${shown.text(i.item)}: ${i.quantity} ${shown.text(i.unit)} at ${i.rate}` +
-        `${i.discountPercent ? ` less ${i.discountPercent}%` : ""}, ${i.side} ` +
-        `${shown.text(i.ledger)} ${rupees(i.amountPaise)}`,
-    ),
+    `${voucher.type.replace("_", " ")} voucher dated ${showDate(voucher.date)}`,
+    ...partyText(call, voucher, companyState),
+    ...(voucher.referenceDate ? [`reference date: ${showDate(voucher.referenceDate)}`] : []),
+    ...itemText(call, voucher.items),
     ...voucher.lines.flatMap((line) => [
       `- ${line.side} ${shown.text(line.ledger)}: ${rupees(line.amountPaise)}`,
       ...(line.bills ?? []).map(
@@ -196,6 +173,17 @@ function voucherSummary(call: Call, voucher: Voucher): string[] {
     ]),
     ...(voucher.narration ? [`narration: ${shown.text(voucher.narration, 1000)}`] : []),
   ];
+}
+
+/** The company's GST state, to say whether a supply is within it; nothing if it cannot be read. */
+async function companyState(call: Call, company: string): Promise<string | undefined> {
+  if (!call.shown.hide) return undefined;
+  try {
+    return (await call.tally.companyTaxInfo(company)).state || undefined;
+  } catch (failure) {
+    if (!(failure instanceof TallyError)) throw failure;
+    return undefined;
+  }
 }
 
 interface Books {
@@ -220,63 +208,6 @@ async function readBooks(call: Call, company: string): Promise<Books> {
       return false;
     },
   };
-}
-
-interface LineInput {
-  ledger: string;
-  side: "debit" | "credit";
-  amountPaise: number;
-  bill?: { name: string | undefined; type: BillType | undefined } | undefined;
-}
-
-function readLine(item: unknown, index: number): LineInput {
-  const where = `line ${index + 1}`;
-  const args = new Args(item, ["ledger", "debit", "credit", "bill", "bill_type"], where);
-  const ledger = args.text("ledger");
-  const debit = args.amount("debit", true);
-  const credit = args.amount("credit", true);
-  // Some models send the unused side as 0.
-  const value = debit || credit;
-  if (ledger === undefined || !value || (debit && credit)) {
-    throw new ToolError(
-      `${where} needs "ledger" and either "debit" or "credit" (not both), for example ` +
-        '{"ledger": "Rent", "debit": 1500}.',
-    );
-  }
-  const name = written(args, "bill");
-  const type = args.choice("bill_type", BILL_TYPES);
-  return {
-    ledger,
-    side: debit ? "debit" : "credit",
-    amountPaise: value,
-    bill: name === undefined && type === undefined ? undefined : { name, type },
-  };
-}
-
-function billFor(
-  bill: NonNullable<LineInput["bill"]>,
-  amountPaise: number,
-  voucherType: VoucherType,
-): BillReference {
-  // Money received or paid usually settles an existing bill; anything else usually raises one.
-  const type =
-    bill.type ?? (voucherType === "payment" || voucherType === "receipt" ? "against" : "new");
-  if (bill.name === undefined && type !== "on_account") {
-    throw new ToolError('Give "bill": the bill number or name.');
-  }
-  return { type, amountPaise, ...(bill.name === undefined ? {} : { name: bill.name }) };
-}
-
-/** Keeps an existing bill allocation on a line whose amount may have changed. */
-function keptBills(line: VoucherLine, old: VoucherLine): BillReference[] | undefined {
-  if (!old.bills || old.bills.length === 0) return undefined;
-  if (old.amountPaise === line.amountPaise) return old.bills;
-  const [only, second] = old.bills;
-  if (only && !second) return [{ ...only, amountPaise: line.amountPaise }];
-  throw new ToolError(
-    `The line for "${line.ledger}" is split over ${old.bills.length} bills, so its amount cannot ` +
-      "be changed here. Ask the user to edit it in Tally.",
-  );
 }
 
 /** Which way the money must go for each voucher type. Catches a swapped debit and credit. */
@@ -309,19 +240,69 @@ const saveVoucher: Tool = {
   name: "save_voucher",
   title: "Add or change an entry",
   description:
-    "Add a journal, payment, receipt or contra, or change one by giving its id. Money paid: " +
-    'credit cash or bank. Example: {"type": "payment", "date": "1 Apr 2026", "debit_ledger": ' +
-    '"Rent", "credit_ledger": "Cash", "amount": 1500, "narration": "April rent"}. To change, give ' +
-    '"id" and only the fields to change.',
+    "Add or change (by id) an entry. Money paid: credit cash or bank. Example: " +
+    '{"type": "payment", "date": "1 Apr 2026", "debit_ledger": "Rent", "credit_ledger": "Cash", ' +
+    '"amount": 1500}. Sales, purchase, credit note and debit note are invoices: give "party", ' +
+    '"ledger" (sales or purchase), "items" (or "amount" before tax, without stock) and "taxes" ' +
+    'with the amounts. Example: {"type": "sales", "date": "1 Apr 2026", "party": "Asha Stores", ' +
+    '"ledger": "Sales", "items": [{"item": "Widget", "quantity": 2, "rate": 100, "amount": 200}], ' +
+    '"taxes": [{"ledger": "CGST", "amount": 18}, {"ledger": "SGST", "amount": 18}]}. To change, ' +
+    'give "id" and only the fields to change.',
   write: true,
   annotations: { ...write, destructiveHint: true, idempotentHint: false },
   properties: {
     id: textField("Only to change an existing entry."),
-    type: choiceField(["payment", "receipt", "journal", "contra"]),
+    type: choiceField([
+      "payment",
+      "receipt",
+      "journal",
+      "contra",
+      "sales",
+      "purchase",
+      "credit_note",
+      "debit_note",
+    ]),
     date: textField('For example "2026-04-01" or "1 Apr 2026".'),
     debit_ledger: textField("Exact ledger name to debit."),
     credit_ledger: textField("Exact ledger name to credit."),
-    amount: textField("Rupees, for the simple two-ledger form."),
+    amount: textField("Rupees. Two-ledger form, or an invoice without stock: value before tax."),
+    party: textField("Invoice: customer or supplier ledger."),
+    ledger: textField("Invoice: sales or purchase ledger."),
+    items: {
+      type: "array",
+      description: "Invoice with stock. Replaces all items when changing an entry.",
+      items: {
+        type: "object",
+        properties: {
+          item: textField("Exact stock item name."),
+          quantity: textField("Number only."),
+          unit: textField("The item's unit if left out."),
+          rate: textField("Per unit, before tax."),
+          amount: textField("Quantity x rate less discount, before tax."),
+          discount_percent: textField("If any."),
+          ledger: textField("Only if this item has another sales or purchase ledger."),
+          description: textField("If any."),
+        },
+        required: ["item", "quantity", "rate", "amount"],
+      },
+    },
+    taxes: {
+      type: "array",
+      description:
+        "Invoice: CGST and SGST (within the state) or IGST (outside), and round-off, as amounts.",
+      items: {
+        type: "object",
+        properties: {
+          ledger: textField("Tax or round-off ledger."),
+          amount: textField("Rupees."),
+          side: choiceField(["debit", "credit"], "Only for a round-off going the other way."),
+        },
+        required: ["ledger", "amount"],
+      },
+    },
+    total: textField("Invoice total, only to check it."),
+    place_of_supply: textField("State, only if not the party's."),
+    reference_date: textField("Date of the supplier's or original invoice."),
     lines: {
       type: "array",
       description:
@@ -346,7 +327,7 @@ const saveVoucher: Tool = {
     instrument_number: textField("Cheque or transaction number."),
     instrument_date: textField("Cheque date."),
     voucher_number: textField("Only if the user gives one."),
-    reference: textField("Reference, if any."),
+    reference: textField("Purchase: supplier's invoice number. Note: original invoice number."),
     company: companyField,
   },
   required: [],
@@ -366,12 +347,20 @@ const saveVoucher: Tool = {
     const instrumentDate = args.date("instrument_date", call.today);
     const billName = written(args, "bill");
     const billType = args.choice("bill_type", BILL_TYPES);
-    const simple = debitName !== undefined || creditName !== undefined || total !== undefined;
+    const invoice = readInvoiceInput(args);
+    const referenceDate = args.date("reference_date", call.today);
+    const pair = debitName !== undefined || creditName !== undefined;
+    const simple = pair || total !== undefined;
 
-    if (inputs && simple) {
+    if (inputs && pair) {
       throw new ToolError('Give either "lines", or "debit_ledger", "credit_ledger" and "amount".');
     }
-    if (id === undefined) {
+    const invoiceFields = Object.entries(invoice).filter(([, value]) => value !== undefined);
+    if (id === undefined && type !== undefined && isInvoice(type)) {
+      const missing = [date === undefined && '"date"', invoice.party === undefined && '"party"'];
+      const absent = missing.filter(Boolean);
+      if (absent.length > 0) throw new ToolError(`A new invoice also needs ${absent.join(", ")}.`);
+    } else if (id === undefined) {
       const missing = [
         type === undefined && '"type"',
         date === undefined && '"date"',
@@ -392,6 +381,32 @@ const saveVoucher: Tool = {
       );
     }
     const kind = before?.type ?? type;
+    if (kind !== undefined && !isInvoice(kind)) {
+      if (invoiceFields.length > 0 || referenceDate !== undefined) {
+        const names = [
+          "party",
+          "items",
+          "ledger",
+          "taxes",
+          "total",
+          "place_of_supply",
+          "reference_date",
+        ];
+        throw new ToolError(
+          `${names.join(", ")} are only for sales, purchase, credit and debit notes.`,
+        );
+      }
+      if (inputs && total !== undefined) {
+        throw new ToolError(
+          'Give either "lines", or "debit_ledger", "credit_ledger" and "amount".',
+        );
+      }
+    } else if (pair) {
+      throw new ToolError(
+        'An invoice takes "party", "ledger", "items" or "amount", and "taxes", not "debit_ledger" ' +
+          'and "credit_ledger".',
+      );
+    }
     if (kind === undefined || (type !== undefined && type !== kind)) {
       throw new ToolError(
         `The type of an entry cannot be changed; this one is a ${kind}. Delete it and add a new one.`,
@@ -414,8 +429,18 @@ const saveVoucher: Tool = {
       )?.name ?? name;
     const removedBills: string[] = [];
     let lines: VoucherLine[] = before?.lines ?? [];
+    let items = before?.items;
+    let party = before?.party;
 
-    if (inputs) {
+    if (isInvoice(kind)) {
+      const built = await buildInvoice(
+        { call, company, ledgers: books.ledgers, exact, held },
+        kind,
+        { ...invoice, lines: inputs, amountPaise: total },
+        before ?? undefined,
+      );
+      ({ lines, items, party } = built);
+    } else if (inputs) {
       const unused = [...(before?.lines ?? [])];
       lines = inputs.map((input) => {
         const line: VoucherLine = {
@@ -462,15 +487,19 @@ const saveVoucher: Tool = {
     }
 
     if (billName !== undefined || billType !== undefined) {
-      const parties = lines.filter((l) => books.under(held(l.ledger), PARTY_GROUPS));
-      const [party, second] = parties;
-      if (!party || second) {
+      const parties = lines.filter((l) =>
+        party === undefined
+          ? books.under(held(l.ledger), PARTY_GROUPS)
+          : held(l.ledger) === held(party.ledger),
+      );
+      const [partyLine, second] = parties;
+      if (!partyLine || second) {
         throw new ToolError(
           '"bill" needs exactly one customer or supplier ledger in the entry. Otherwise put ' +
             '"bill" inside each of "lines".',
         );
       }
-      party.bills = [billFor({ name: billName, type: billType }, party.amountPaise, kind)];
+      partyLine.bills = [billFor({ name: billName, type: billType }, partyLine.amountPaise, kind)];
     }
 
     if (method !== undefined || instrumentNumber !== undefined || instrumentDate !== undefined) {
@@ -489,7 +518,7 @@ const saveVoucher: Tool = {
       };
     }
 
-    if (inputs || simple) {
+    if (!isInvoice(kind) && (inputs || simple)) {
       checkDirection(
         books,
         kind,
@@ -502,6 +531,9 @@ const saveVoucher: Tool = {
       type: VoucherTypeSchema.parse(kind),
       date: date ?? before?.date,
       lines,
+      ...(items === undefined ? {} : { items }),
+      ...(party === undefined ? {} : { party }),
+      ...(referenceDate === undefined ? {} : { referenceDate }),
       ...(narration === undefined ? {} : { narration }),
       ...(number === undefined ? {} : { voucherNumber: number }),
       ...(reference === undefined ? {} : { reference }),
@@ -515,11 +547,13 @@ const saveVoucher: Tool = {
         "Nothing would change. Give the fields to change, with their new values.",
       );
     }
+    const state = isInvoice(after.type) ? await companyState(call, company) : undefined;
     // What the draft holds, which may have the user's name or team ID added to the narration.
     const summary = (draft: Draft): string[] => [
       ...voucherSummary(
         call,
         draft.target === "voucher" && draft.after !== null ? draft.after : after,
+        state,
       ),
       ...(removedBills.length > 0
         ? [
@@ -598,20 +632,187 @@ function contactChanges(args: Args): Partial<Record<ContactField, string>> {
   return out;
 }
 
+function stockSummary(call: Call, item: StockItem): string[] {
+  const { shown } = call;
+  const out = [`stock item ${shown.text(item.name)}`];
+  if (item.group !== undefined) out.push(`stock group ${shown.text(item.group)}`);
+  if (item.unit !== undefined) out.push(`unit ${shown.text(item.unit)}`);
+  if (item.supplyType !== undefined) out.push(`supply type ${item.supplyType}`);
+  if (item.hsn !== undefined) out.push(`HSN/SAC ${item.hsn}`);
+  if (item.taxability !== undefined) out.push(`taxability ${item.taxability}`);
+  if (item.gstRate !== undefined) out.push(`GST rate ${item.gstRate}%`);
+  if (item.gstFrom !== undefined) out.push(`GST details from ${showDate(item.gstFrom)}`);
+  if (item.opening) {
+    const { quantity, rate, valuePaise } = item.opening;
+    out.push(`opening stock ${quantity}${rate ? ` at ${rate}` : ""}, value ${rupees(valuePaise)}`);
+  }
+  return out;
+}
+
+const STOCK_ARGS = [
+  "unit",
+  "supply_type",
+  "hsn",
+  "hsn_description",
+  "gst_rate",
+  "taxability",
+  "gst_from",
+  "opening_quantity",
+  "opening_rate",
+  "opening_value",
+];
+/** Fields of `save_master` that mean nothing for a stock item. */
+const LEDGER_ARGS = [
+  "opening_balance",
+  "opening_side",
+  "address",
+  "state",
+  "country",
+  "pincode",
+  "gstin",
+  ...CONTACT_FIELDS.map((field) => CONTACT[field].arg),
+  "clear",
+  "registration_type",
+  "bill_wise",
+  "credit_days",
+];
+
+/** The stock item fields given, in the shared form. */
+function stockFields(args: Args, today: string): Partial<StockItem> {
+  const taxability = args.choice("taxability", {
+    taxable: [],
+    exempt: ["exempted"],
+    nil_rated: ["nil"],
+    non_gst: ["nongst"],
+  });
+  const quantity = args.text("opening_quantity");
+  const rate = args.text("opening_rate");
+  const value = args.amount("opening_value", true);
+  if ((quantity === undefined) !== (value === undefined) || (rate !== undefined && !quantity)) {
+    throw new ToolError('Give "opening_quantity" and "opening_value" together.');
+  }
+  const out = {
+    unit: args.text("unit"),
+    supplyType: args.choice("supply_type", { goods: ["good"], services: ["service"] }),
+    hsn: args.text("hsn"),
+    hsnDescription: written(args, "hsn_description"),
+    gstRate: args.text("gst_rate")?.replace(/\s*%$/, ""),
+    taxability,
+    gstFrom: args.date("gst_from", today),
+    opening:
+      quantity === undefined
+        ? undefined
+        : { quantity, ...(rate === undefined ? {} : { rate }), valuePaise: value ?? 0 },
+  };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
+}
+
+async function saveStockItem(args: Args, call: Call): Promise<string> {
+  const wrong = LEDGER_ARGS.find((key) => args.has(key));
+  if (wrong) throw new ToolError(`"${wrong}" is a ledger field; a stock item has no such detail.`);
+  const action = args.choice("action", {
+    create: ["new", "add"],
+    change: ["edit", "alter", "update", "rename"],
+  });
+  if (action === undefined) throw new ToolError('Give "action": "create" or "change".');
+  const name = args.need("name", '"Widget"');
+  const newName = written(args, "new_name");
+  const groupName = args.text("group");
+  const changes = stockFields(args, call.today);
+  const company = await writableCompany(call, args.text("company"));
+  const items = await call.tally.stockItems(company);
+  const group =
+    groupName === undefined
+      ? undefined
+      : findNamed(call, await call.tally.stockGroups(company), groupName, "stock group").name;
+  if (changes.unit !== undefined) {
+    const units = await call.tally.units(company);
+    changes.unit = findNamed(
+      call,
+      units.map((u) => ({ name: u.name, aliases: u.formalName ? [u.formalName] : [] })),
+      changes.unit,
+      "unit",
+    ).name;
+  }
+
+  let base: Partial<StockItem> = {};
+  let present: string | undefined;
+  const similar: string[] = [];
+  if (action === "create") {
+    written(args, "name");
+    if (newName !== undefined) throw new ToolError('"new_name" is only for "action": "change".');
+    const same = items.find((i) => i.name.trim().toLowerCase() === name.toLowerCase());
+    if (same) {
+      throw new ToolError(
+        `The stock item ${call.shown.text(same.name)} already exists. Use it, or "action": "change".`,
+      );
+    }
+    similar.push(
+      ...nearNames(
+        call,
+        name,
+        items.map((i) => i.name),
+      ),
+    );
+  } else {
+    present = findNamed(call, items, name, "stock item").name;
+    const found = await call.tally.getStockItem(company, present);
+    if (!found) throw new ToolError(`There is no stock item "${name}".`);
+    base = found.item;
+  }
+
+  const merged = {
+    ...base,
+    ...changes,
+    name: newName ?? (action === "create" ? name : base.name),
+    ...(group === undefined ? {} : { group }),
+  };
+  if (changes.taxability && changes.taxability !== "taxable" && changes.gstRate === undefined) {
+    delete merged.gstRate;
+  }
+  const parsed = StockItemSchema.safeParse(merged);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+    throw new ToolError(`${STOPPED} ${problems.join(" ")}`);
+  }
+  const after = parsed.data;
+  if (present !== undefined && Bun.deepEquals(StockItemSchema.parse(base), after)) {
+    throw new ToolError("Nothing would change. Give the fields to change, with their new values.");
+  }
+  const summary = stockSummary(call, after);
+  if (similar.length > 0) {
+    summary.push(
+      `Note: items with similar names exist: ${similar.map((n) => call.shown.text(n)).join(", ")}. ` +
+        "Ask the user if one of them was meant.",
+    );
+  }
+  return submit(
+    call,
+    present === undefined
+      ? { target: "stock_item", operation: "create", company, after }
+      : { target: "stock_item", operation: "alter", company, targetId: present, after },
+    () => summary,
+  );
+}
+
 const saveMaster: Tool = {
   name: "save_master",
-  title: "Add or change a ledger",
+  title: "Add or change a ledger or stock item",
   description:
-    'Create or change a ledger. Example: {"action": "create", "name": "Office Tea", "group": ' +
-    '"Indirect Expenses"}. To change, use "action": "change", the present name, and only the ' +
-    "fields to change. Create a ledger only when the user asks for one: if an entry needs a " +
-    "ledger that does not exist, ask the user first. Stock items are not available yet.",
+    'Create or change a ledger, or a stock item with "kind": "stock_item". Examples: ' +
+    '{"action": "create", "name": "Office Tea", "group": "Indirect Expenses"} or {"action": ' +
+    '"create", "kind": "stock_item", "name": "Widget", "unit": "Nos", "hsn": "847130", ' +
+    '"gst_rate": 18}. To change, use "action": "change", the present name, and only the fields to ' +
+    "change. Create one only when the user asks: if an entry needs one that does not exist, ask " +
+    "the user first.",
   write: true,
   annotations: { ...write, destructiveHint: true, idempotentHint: false },
   properties: {
     action: choiceField(["create", "change"]),
-    name: textField("Ledger name."),
-    group: textField("Group, for example Sundry Debtors. Needed to create."),
+    name: textField("Ledger or stock item name."),
+    group: textField(
+      "Ledger: group such as Sundry Debtors, needed to create. Stock item: stock group, if any.",
+    ),
     new_name: textField("Only to rename."),
     opening_balance: textField("Rupees, without sign."),
     opening_side: choiceField(["debit", "credit"]),
@@ -636,13 +837,25 @@ const saveMaster: Tool = {
     bill_wise: { type: "boolean", description: "Track bill by bill." },
     credit_days: { type: "integer", description: "Days of credit." },
     kind: choiceField(["ledger", "stock_item"]),
+    unit: textField("Stock item: an existing unit, such as Nos."),
+    supply_type: choiceField(["goods", "services"]),
+    hsn: textField("Stock item: HSN or SAC code."),
+    hsn_description: textField("Stock item: description of the HSN."),
+    gst_rate: textField("Stock item: total GST percent, such as 18."),
+    taxability: choiceField(["taxable", "exempt", "nil_rated", "non_gst"]),
+    gst_from: textField("Date from which a changed GST rate or HSN applies."),
+    opening_quantity: textField("Stock item: opening stock."),
+    opening_rate: textField("Rate of the opening stock."),
+    opening_value: textField("Rupees value of the opening stock."),
     company: companyField,
   },
   required: ["action", "name"],
   async run(args, call) {
     const kind = args.choice("kind", { ledger: ["account"], stock_item: ["stockitem", "item"] });
-    if (kind === "stock_item") {
-      return "Stock items are not available yet. Nothing was changed.";
+    if (kind === "stock_item") return saveStockItem(args, call);
+    const stockOnly = STOCK_ARGS.find((key) => args.has(key));
+    if (stockOnly) {
+      throw new ToolError(`"${stockOnly}" is for stock items: give "kind": "stock_item".`);
     }
     const action = args.choice("action", {
       create: ["new", "add"],
@@ -759,16 +972,16 @@ const saveMaster: Tool = {
 
 const deleteEntry: Tool = {
   name: "delete_entry",
-  title: "Delete an entry or ledger",
+  title: "Delete an entry, ledger or stock item",
   description:
-    'Delete one voucher by "id", or one unused ledger by "name". Only when the user clearly asks. ' +
-    'Example: {"id": "2026-04-01:0000a1b2"}.',
+    'Delete one voucher by "id", or one unused ledger or stock item ("kind": "stock_item") by ' +
+    '"name". Only when the user clearly asks. Example: {"id": "2026-04-01:0000a1b2"}.',
   write: true,
   annotations: { ...write, destructiveHint: true, idempotentHint: true },
   properties: {
     id: textField("Voucher id from search_vouchers."),
-    name: textField("Ledger name."),
-    kind: choiceField(["voucher", "ledger"]),
+    name: textField("Ledger or stock item name."),
+    kind: choiceField(["voucher", "ledger", "stock_item"]),
     company: companyField,
   },
   required: [],
@@ -776,13 +989,26 @@ const deleteEntry: Tool = {
     const id = args.text("id");
     const name = args.text("name");
     const kind =
-      args.choice("kind", { voucher: ["entry"], ledger: ["master"] }) ??
-      (name === undefined ? "voucher" : "ledger");
+      args.choice("kind", {
+        voucher: ["entry"],
+        ledger: ["master"],
+        stock_item: ["stockitem", "item"],
+      }) ?? (name === undefined ? "voucher" : "ledger");
     const target = kind === "voucher" ? id : name;
     if (target === undefined || (id !== undefined && name !== undefined)) {
-      throw new ToolError('Give "id" to delete a voucher, or "name" to delete a ledger.');
+      throw new ToolError(
+        'Give "id" to delete a voucher, or "name" to delete a ledger or stock item.',
+      );
     }
     const company = await writableCompany(call, args.text("company"));
+    if (kind === "stock_item") {
+      const item = findNamed(call, await call.tally.stockItems(company), target, "stock item");
+      return submit(
+        call,
+        { target: "stock_item", operation: "delete", company, targetId: item.name },
+        () => [`Delete stock item ${call.shown.text(item.name)}.`],
+      );
+    }
     if (kind === "ledger") {
       const ledger = findNamed(call, await call.tally.ledgers(company), target, "ledger");
       return submit(
@@ -849,6 +1075,10 @@ const getDraft: Tool = {
     const problems = draft.validationMessages.map((m) => m.message);
     const clean = (text: string) => (call.shown.hide ? redactMessage(text) : text);
     const entry = draft.after ?? draft.before;
+    const state =
+      entry && "party" in entry && entry.party
+        ? await companyState(call, draft.company)
+        : undefined;
     return [
       `Draft ${draft.id} (${draft.operation} ${draft.target.replace("_", " ")}, ${call.shown.text(draft.company)}): ` +
         status(draft),
@@ -858,10 +1088,10 @@ const getDraft: Tool = {
       ...(entry === null
         ? []
         : "lines" in entry
-          ? voucherSummary(call, entry)
+          ? voucherSummary(call, entry, state)
           : draft.target === "ledger"
             ? ledgerSummary(call, entry as Ledger)
-            : [`stock item ${call.shown.text(entry.name)}`]),
+            : stockSummary(call, entry as StockItem)),
     ]
       .filter(Boolean)
       .join("\n");

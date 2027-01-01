@@ -10,7 +10,6 @@ import {
   LedgerSchema,
   oneLine,
   quoted,
-  stripHidden,
   VoucherSchema,
   type Entry,
   type Ledger,
@@ -18,7 +17,6 @@ import {
   type Settings,
   type ValidationMessage,
   type Voucher,
-  type VoucherLine,
   CONTACT_FIELDS,
   DUPLICATE_FIELD,
 } from "@otm/shared";
@@ -29,13 +27,26 @@ import {
   TallyError,
   type LedgerInfo,
   type ReadOptions,
+  type StockItemDetail,
   type TallyClient,
+  type UnitInfo,
   type VoucherDetail,
   type VoucherSummary,
 } from "@otm/tally";
 
-import { redact } from "../mcp/text.ts";
 import type { OwnLedgers } from "../store/own.ts";
+import { checkItems, checkNumber, checkParty, checkTax, fillParty } from "./invoice.ts";
+import {
+  comparedAs,
+  error,
+  loose,
+  lookalikes,
+  matchName,
+  suggestion,
+  unknownName,
+  warning,
+} from "./shared.ts";
+import { inspectStockItem } from "./stock.ts";
 import type { ChangeRequest } from "./types.ts";
 
 export interface Inspection {
@@ -60,17 +71,6 @@ export interface InspectContext {
 
 export const hasErrors = (messages: readonly ValidationMessage[]): boolean =>
   messages.some((m) => m.level === "error");
-
-const error = (message: string, field?: string): ValidationMessage => ({
-  level: "error",
-  message,
-  ...(field === undefined ? {} : { field }),
-});
-const warning = (message: string, field?: string): ValidationMessage => ({
-  level: "warning",
-  message,
-  ...(field === undefined ? {} : { field }),
-});
 
 const refuse = (...messages: ValidationMessage[]): Inspection => ({
   messages,
@@ -103,7 +103,7 @@ export async function inspect(
     case "ledger":
       return inspectLedger(context, request);
     case "stock_item":
-      return refuse(error("Stock items cannot be changed here yet."));
+      return inspectStockItem(context, request, refuse, OWN_ONLY);
   }
 }
 
@@ -117,10 +117,6 @@ async function inspectVoucher(
     const parsed = VoucherSchema.safeParse(request.after);
     if (!parsed.success) return schemaErrors(parsed.error.issues);
     after = parsed.data;
-    // Not yet: the party and item ledgers and the items are not checked, and GST is not either.
-    if (isInvoice(after.type)) {
-      return refuse(error("GST invoices cannot be entered here yet.", "type"));
-    }
   }
 
   let current = null;
@@ -139,6 +135,16 @@ async function inspectVoucher(
         error(
           `This entry cannot be changed here because it has ${oneLine(current.unsupported.join(", "))}. ` +
             "Change it in Tally.",
+        ),
+      );
+    }
+    // Tally keeps the stock lines when an alter sends none.
+    if (after && isInvoice(after.type) && !after.items !== !current.voucher.items) {
+      return refuse(
+        error(
+          "An invoice cannot be changed between one with stock items and one without. Delete it " +
+            "and enter it again.",
+          "items",
         ),
       );
     }
@@ -164,15 +170,56 @@ async function inspectVoucher(
       after = { ...after, voucherNumber: number };
     }
     messages.push(...(await checkDate(client, company, after.date)));
-    const checked = checkLines(
-      await client.ledgers(company),
-      after.lines,
-      current?.lines ?? [],
-      comparedAs(settings),
-    );
+    const as = comparedAs(settings);
+    const ledgers = await client.ledgers(company);
+    // The ledgers of stock lines are ledgers of the entry like any other, and are checked alike.
+    const checked = checkLines(ledgers, after.lines, current?.lines ?? [], as);
     messages.push(...checked.messages);
     after = { ...after, lines: checked.lines };
+    let units: UnitInfo[] = [];
+    let stockItems = new Map<string, StockItemDetail>();
+    if (after.items) {
+      const own = checkLines(ledgers, after.items, current?.lines ?? [], as, "items");
+      messages.push(...own.messages);
+      const stock = await checkItems(
+        client,
+        company,
+        own.lines,
+        current?.voucher?.items ?? [],
+        as,
+        after.date,
+      );
+      messages.push(...stock.messages);
+      units = stock.units;
+      stockItems = stock.details;
+      after = { ...after, items: stock.items };
+    }
+    if (after.party) {
+      const party = after.party;
+      const found = matchName(ledgers, party.ledger);
+      const line = after.lines.find((l) => loose(l.ledger) === loose(party.ledger));
+      after = {
+        ...after,
+        party: { ...party, ledger: found?.name.trim() ?? line?.ledger ?? party.ledger },
+      };
+    }
     if (current) messages.push(...checkLocked(current, after));
+    if (after.party && isInvoice(after.type) && !hasErrors(messages)) {
+      let party = after.party!;
+      // Filled when the party is new to the entry; otherwise what is there stays.
+      const before = current?.voucher?.party?.ledger;
+      if (before === undefined || loose(before) !== loose(party.ledger)) {
+        party = await fillParty(client, company, after.type, party);
+        after = { ...after, party };
+      }
+      messages.push(...(await checkParty(client, company, party)));
+      if (!hasErrors(messages)) {
+        messages.push(...(await checkTax(client, company, after, units, stockItems)));
+        if (after.voucherNumber !== number) {
+          messages.push(...(await checkNumber(client, company, after, current?.tallyId)));
+        }
+      }
+    }
     if (!hasErrors(messages)) {
       const found = await duplicates(client, company, after, current?.tallyId);
       duplicate = found.length > 0;
@@ -229,71 +276,21 @@ async function checkDate(
   return [];
 }
 
-export const loose = (name: string): string => name.trim().toLowerCase();
-
-/** A name as a person or an AI reads it, without characters that cannot be seen. */
-const look = (name: string): string => loose(stripHidden(name));
-
-/** Ledgers whose name or alias reads the same as `name`. */
-const lookalikes = (ledgers: readonly LedgerInfo[], name: string): LedgerInfo[] => {
-  const wanted = look(name);
-  const named = ledgers.filter((l) => look(l.name) === wanted);
-  return named.length > 0
-    ? named
-    : ledgers.filter((l) => l.aliases.some((a) => look(a) === wanted));
-};
-
-/**
- * The ledger meant by `name`: exact, then ignoring outer spaces, then an alias, then the only one
- * that reads the same.
- */
-function matchLedger(ledgers: readonly LedgerInfo[], name: string): LedgerInfo | undefined {
-  const exact = ledgers.find((l) => l.name.toLowerCase() === name.toLowerCase());
-  if (exact) return exact;
-  const near = ledgers.filter((l) => loose(l.name) === loose(name));
-  if (near.length === 1) return near[0];
-  const alias = ledgers.find((l) => l.aliases.some((a) => loose(a) === loose(name)));
-  if (alias) return alias;
-  const alike = lookalikes(ledgers, name);
-  return alike.length === 1 ? alike[0] : undefined;
-}
-
-/**
- * What a name is compared as when looking for ones like it. With private details hidden, these
- * hints reach the AI, so a hidden number must not be able to change which names they hold.
- */
-const comparedAs = (settings: Settings): ((name: string) => string) =>
-  settings.hideSensitive ? redact : (name) => name;
-
-function suggestion(name: string, names: readonly string[], as: (name: string) => string): string {
-  const near = names
-    .map((candidate) => ({ candidate, score: similarity(name, as(candidate)) }))
-    .filter((c) => c.score > 0.3)
-    .toSorted((a, b) => b.score - a.score)
-    .slice(0, 3)
-    .map((c) => quoted(c.candidate));
-  return near.length > 0 ? ` Did you mean ${near.join(" or ")}?` : "";
-}
-
-function checkLines(
+function checkLines<T extends { ledger: string }>(
   ledgers: readonly LedgerInfo[],
-  lines: readonly VoucherLine[],
+  lines: readonly T[],
   present: readonly { ledger: string }[],
   as: (name: string) => string,
-): { lines: VoucherLine[]; messages: ValidationMessage[] } {
+  list: "lines" | "items" = "lines",
+): { lines: T[]; messages: ValidationMessage[] } {
   const messages: ValidationMessage[] = [];
-  const names = ledgers.map((l) => l.name);
   const checked = lines.map((line, index) => {
     // A ledger the entry already uses is kept as it is.
     const kept = present.find((p) => loose(p.ledger) === loose(line.ledger));
-    const found = matchLedger(ledgers, kept?.ledger ?? line.ledger);
+    const found = matchName(ledgers, kept?.ledger ?? line.ledger);
     if (found) return { ...line, ledger: found.name.trim() };
-    const problem =
-      lookalikes(ledgers, line.ledger).length > 1
-        ? `More than one ledger looks like ${quoted(line.ledger)}. Give one of them another ` +
-          "name in Tally."
-        : `No ledger ${quoted(line.ledger)}.${suggestion(line.ledger, names, as)}`;
-    messages.push(error(problem, `lines.${index}.ledger`));
+    const problem = unknownName("ledger", ledgers, line.ledger, as);
+    messages.push(error(problem, `${list}.${index}.ledger`));
     return line;
   });
   return { lines: checked, messages };
@@ -386,7 +383,7 @@ async function inspectLedger(
     for (const field of CONTACT_FIELDS) {
       if (after[field] === "" && current?.ledger[field] === undefined) delete after[field];
     }
-    const clash = matchLedger(ledgers, input.name);
+    const clash = matchName(ledgers, input.name);
     // A new name must not read the same as another ledger's. A name left as it is may.
     const twin =
       input.name === current?.ledger.name

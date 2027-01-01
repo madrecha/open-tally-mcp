@@ -8,6 +8,9 @@
 | Cash taken from bank  | `contra`  | cash                      | bank               |
 | No cash or bank moves | `journal` | what is received or spent | who is owed        |
 
+Sales and purchases that carry GST or stock items are not journals. Use `sales`, `purchase`,
+`credit_note` (customer returns) or `debit_note` (return to a supplier): see GST invoices.
+
 Example, rent paid in cash:
 
 ```json
@@ -37,4 +40,3 @@ More than two ledgers: use `lines`. Debits must equal credits.
 
 - Settling a bill: add `"bill": "INV-12", "bill_type": "against"`. A new bill: `"bill_type": "new"`.
 - Through a bank: `payment_method` (cheque, neft, rtgs, imps, upi, card) and `instrument_number`.
-- Sales and purchases with GST or stock items cannot be entered yet. Say so.

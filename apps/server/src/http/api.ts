@@ -23,6 +23,9 @@ import {
   type LogDeleteResponse,
   type Settings,
   type StatusResponse,
+  type StockGroupListResponse,
+  type StockItemListResponse,
+  type UnitListResponse,
 } from "@otm/shared";
 import { TallyError } from "@otm/tally";
 import { Hono } from "hono";
@@ -145,6 +148,30 @@ export function createApi(
     return c.json({
       groups: found.map((m) => ({ name: m.name, parent: m.parent })),
     } satisfies GroupListResponse);
+  });
+
+  api.get("/stock-items", async (c) => {
+    const { company, query, limit } = parse(MasterSearchQuerySchema, c.req.query());
+    const found = await masters.search("stockItem", company, query, limit);
+    return c.json({
+      items: found.map((m) => ({
+        name: m.name,
+        ...(m.parent ? { group: m.parent } : {}),
+        ...(m.unit ? { unit: m.unit } : {}),
+      })),
+    } satisfies StockItemListResponse);
+  });
+  api.get("/stock-groups", async (c) => {
+    const { company, query, limit } = parse(MasterSearchQuerySchema, c.req.query());
+    const found = await masters.search("stockGroup", company, query, limit);
+    return c.json({
+      groups: found.map((m) => ({ name: m.name, parent: m.parent })),
+    } satisfies StockGroupListResponse);
+  });
+  api.get("/units", async (c) => {
+    const { company, query, limit } = parse(MasterSearchQuerySchema, c.req.query());
+    const found = await masters.search("unit", company, query, limit);
+    return c.json({ units: found.map((m) => ({ name: m.name })) } satisfies UnitListResponse);
   });
 
   const draftOr404 = (id: string): Draft => {

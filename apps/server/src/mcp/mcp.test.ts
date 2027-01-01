@@ -160,7 +160,7 @@ describe("reading", () => {
     expect(await ok("find_master", { query: "hdfc" })).toContain('"HDFC Bank A/c"');
     expect(await ok("find_master", { query: "Cash", kind: "ledger" })).toContain("Details of");
     expect(await ok("find_master", { group: "Current Assets" })).toContain('"HDFC Bank A/c"');
-    expect(await ok("find_master", { kind: "stock_item" })).toContain("not available yet");
+    expect(await ok("find_master", { kind: "stock_item" })).toContain("Stock items (0)");
     expect(await fails("get_ledger_statement", { ledger: "HDFC" })).toContain(
       'Did you mean "HDFC Bank A/c"',
     );
@@ -169,7 +169,7 @@ describe("reading", () => {
   test("a search of the wrong kind names the kind that does match", async () => {
     const wrong = await ok("find_master", { query: "creditors", kind: "voucher_type" });
     expect(wrong).toStartWith(
-      'No voucher type is like "creditors". Closest names of every kind:\n' +
+      'No voucher type is close to "creditors". Closest names of every kind:\n' +
         '- "Sundry Creditors" (group, under "Current Liabilities")',
     );
     // "Rent" is a little like "payment", which must not hide the voucher type.

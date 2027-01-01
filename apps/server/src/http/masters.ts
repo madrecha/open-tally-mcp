@@ -8,22 +8,21 @@ const KEEP_MS = 30_000;
 
 export interface Master {
   name: string;
-  /** Group of a ledger, parent of a group. */
+  /** Group of a ledger or item, parent of a group. Empty for none. */
   parent: string;
   aliases: string[];
+  /** Of a stock item; empty for none. */
+  unit?: string;
 }
+
+export type MasterList = "ledger" | "group" | "stockItem" | "stockGroup" | "unit";
 
 export class MasterCache {
   #lists = new Map<string, { at: number; list: Promise<Master[]> }>();
 
   constructor(private readonly client: () => TallyClient) {}
 
-  async search(
-    kind: "ledger" | "group",
-    company: string,
-    query: string,
-    limit: number,
-  ): Promise<Master[]> {
+  async search(kind: MasterList, company: string, query: string, limit: number): Promise<Master[]> {
     const all = await this.#list(kind, company);
     const wanted = query.trim();
     if (wanted === "") return all.slice(0, limit);
@@ -38,7 +37,7 @@ export class MasterCache {
       .map((m) => m.master);
   }
 
-  #list(kind: "ledger" | "group", company: string): Promise<Master[]> {
+  #list(kind: MasterList, company: string): Promise<Master[]> {
     const client = this.client();
     const key = `${client.transport.url}\n${kind}\n${company}`;
     const kept = this.#lists.get(key);
@@ -50,19 +49,36 @@ export class MasterCache {
     return list;
   }
 
-  async #read(client: TallyClient, kind: "ledger" | "group", company: string): Promise<Master[]> {
-    const masters =
-      kind === "ledger"
-        ? (await client.ledgers(company)).map((l) => ({
-            name: l.name,
-            parent: l.group,
-            aliases: l.aliases,
-          }))
-        : (await client.groups(company)).map((g) => ({
-            name: g.name,
-            parent: g.parent,
-            aliases: [],
-          }));
-    return masters.toSorted((a, b) => a.name.localeCompare(b.name));
+  async #read(client: TallyClient, kind: MasterList, company: string): Promise<Master[]> {
+    return (await READERS[kind](client, company)).toSorted((a, b) => a.name.localeCompare(b.name));
   }
 }
+
+const parented = (g: { name: string; parent: string }): Master => ({
+  name: g.name,
+  parent: g.parent,
+  aliases: [],
+});
+
+const READERS: Record<MasterList, (client: TallyClient, company: string) => Promise<Master[]>> = {
+  ledger: async (client, company) =>
+    (await client.ledgers(company)).map((l) => ({
+      name: l.name,
+      parent: l.group,
+      aliases: l.aliases,
+    })),
+  group: async (client, company) => (await client.groups(company)).map(parented),
+  stockItem: async (client, company) =>
+    (await client.stockItems(company)).map((i) => ({
+      name: i.name,
+      parent: i.group,
+      unit: i.unit,
+      aliases: i.aliases,
+    })),
+  stockGroup: async (client, company) => (await client.stockGroups(company)).map(parented),
+  // Compound units cannot be used on an entry here.
+  unit: async (client, company) =>
+    (await client.units(company))
+      .filter((u) => !u.compound)
+      .map((u) => ({ name: u.name, parent: "", aliases: u.formalName ? [u.formalName] : [] })),
+};

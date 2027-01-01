@@ -1,6 +1,12 @@
 /** The tools that only read. */
 import { oneLine, resolveMode, type Mode, type VoucherLine } from "@otm/shared";
-import type { LedgerInfo, ReportLine, VoucherDetail, VoucherSummary } from "@otm/tally";
+import {
+  TallyError,
+  type LedgerInfo,
+  type ReportLine,
+  type VoucherDetail,
+  type VoucherSummary,
+} from "@otm/tally";
 
 import {
   DATA_NOTE,
@@ -13,6 +19,7 @@ import {
   type Call,
 } from "./call.ts";
 import { ToolError } from "./errors.ts";
+import { itemText, partyText } from "./invoice.ts";
 import { showDate, financialYear, financialYearStart, type DateRange } from "./period.ts";
 import { amount, entryName, paginate, rupees } from "./text.ts";
 import {
@@ -71,6 +78,8 @@ const tallyStatus: Tool = {
         `- ${call.shown.text(company.name)}: books from ${showDate(company.booksFrom)}${last}.`,
         `  Mode: ${MODES[resolveMode(settings, company.name)]}`,
       );
+      const gst = await companyGst(call, company.name);
+      if (gst) out.push(`  ${gst}`);
       const notes = call.ctx.notes.accepted(company.name);
       if (notes.length > 0) {
         out.push(
@@ -89,11 +98,74 @@ const tallyStatus: Tool = {
   },
 };
 
+/** What a model needs to choose the tax; nothing when it cannot be read. */
+async function companyGst(call: Call, company: string): Promise<string | undefined> {
+  try {
+    const tax = await call.tally.companyTaxInfo(company);
+    if (!tax.gst) return undefined;
+    const state = tax.state ? ` in ${call.shown.text(tax.state)}` : "";
+    return `GST: on, registered${state}${tax.registrationType ? ` (${tax.registrationType})` : ""}.`;
+  } catch (failure) {
+    if (!(failure instanceof TallyError)) throw failure;
+    return undefined;
+  }
+}
+
+/** The GST details of a ledger, and whether its state is the company's when that is hidden. */
+async function ledgerGst(
+  call: Call,
+  company: string,
+  ledger: string,
+  state: string | undefined,
+): Promise<string[]> {
+  try {
+    const [tax] = await call.tally.ledgerTaxInfo(company, [ledger], call.today);
+    const out: string[] = [];
+    if (tax?.dutyHead) out.push(`- GST tax ledger: ${tax.dutyHead.toUpperCase()}`);
+    if (tax?.taxability) out.push(`- GST taxability: ${tax.taxability}`);
+    if (tax?.gstRate !== undefined) out.push(`- GST rate: ${tax.gstRate}%`);
+    if (tax?.hsn) out.push(`- HSN/SAC: ${call.shown.text(tax.hsn)}`);
+    if (call.shown.hide && state) {
+      const own = (await call.tally.companyTaxInfo(company)).state;
+      if (own) {
+        const same = own.trim().toLowerCase() === state.trim().toLowerCase();
+        out.push(`- in the same state as the company: ${same ? "yes" : "no"}`);
+      }
+    }
+    return out;
+  } catch (failure) {
+    if (!(failure instanceof TallyError)) throw failure;
+    return [];
+  }
+}
+
+async function stockDetails(call: Call, company: string, name: string): Promise<string> {
+  const found = await call.tally.getStockItem(company, name, call.today);
+  if (!found) return "";
+  const { item } = found;
+  const { shown } = call;
+  return lines(
+    `Details of ${shown.text(found.name)}:`,
+    found.group !== "" && `- stock group: ${shown.text(found.group)}`,
+    found.unit !== "" && `- unit: ${shown.text(found.unit)}`,
+    item.supplyType !== undefined && `- supply type: ${item.supplyType}`,
+    item.hsn !== undefined && `- HSN/SAC: ${item.hsn}`,
+    item.taxability !== undefined && `- GST taxability: ${item.taxability}`,
+    item.gstRate !== undefined && `- GST rate: ${item.gstRate}%`,
+    "- if the sales or purchase ledger has GST details, they apply instead of these",
+    found.closingQuantity !== "" && `- closing stock: ${shown.clean(found.closingQuantity)}`,
+    `- closing value: ${rupees(Math.abs(found.closingValuePaise))}`,
+    found.unsupported.length > 0 &&
+      `- Tally also holds values that cannot be shown here: ${found.unsupported.join(", ")}.`,
+  );
+}
+
 async function ledgerDetails(call: Call, company: string, ledger: LedgerInfo): Promise<string> {
   const found = await call.tally.getLedger(company, ledger.name);
   if (!found) return "";
   const l = found.ledger;
   const { shown } = call;
+  const gst = await ledgerGst(call, company, ledger.name, l.state);
   return lines(
     `Details of ${shown.text(ledger.name)}:`,
     `- group: ${shown.text(l.group)}`,
@@ -101,7 +173,7 @@ async function ledgerDetails(call: Call, company: string, ledger: LedgerInfo): P
       `- also called: ${ledger.aliases.map((a) => shown.text(a)).join(", ")}`,
     l.openingBalance !== undefined && `- opening balance when created: ${amount(l.openingBalance)}`,
     l.address !== undefined && `- address: ${shown.private(l.address)}`,
-    l.state !== undefined && `- state: ${shown.text(l.state)}`,
+    l.state !== undefined && `- state: ${shown.private(l.state)}`,
     l.country !== undefined && `- country: ${shown.text(l.country)}`,
     l.pincode !== undefined && `- pincode: ${shown.private(l.pincode)}`,
     l.gstin !== undefined && `- GSTIN: ${shown.private(l.gstin)}`,
@@ -115,6 +187,7 @@ async function ledgerDetails(call: Call, company: string, ledger: LedgerInfo): P
     l.website !== undefined && `- website: ${shown.text(l.website)}`,
     l.billWise !== undefined && `- bill by bill: ${l.billWise ? "yes" : "no"}`,
     l.creditDays !== undefined && `- credit days: ${l.creditDays}`,
+    ...gst,
     found.unsupported.length > 0 &&
       `- Tally also holds values that cannot be shown here: ${found.unsupported.join(", ")}.`,
   );
@@ -125,11 +198,11 @@ const CLOSE_MATCH = 0.7;
 
 const findMaster: Tool = {
   name: "find_master",
-  title: "Find a ledger, group or voucher type",
+  title: "Find a ledger, stock item, group or voucher type",
   description:
-    "Find the exact name of a ledger, group or voucher type, or list the ledgers of a group. " +
-    'An exact ledger name also shows its details. Examples: {"query": "hdfc"}, ' +
-    '{"query": "creditors", "kind": "group"} or {"group": "Sundry Debtors"}.',
+    "Find the exact name of a ledger, stock item, group or voucher type, or list the ledgers of a " +
+    "group. An exact ledger or item name also shows its details, including GST. Examples: " +
+    '{"query": "hdfc"}, {"query": "widget", "kind": "stock_item"} or {"group": "Sundry Debtors"}.',
   write: false,
   annotations: readOnly,
   properties: {
@@ -139,7 +212,7 @@ const findMaster: Tool = {
       'Leave out to search all. "group" is a heading of ledgers, such as Sundry Creditors. ' +
         '"voucher_type" is a type of entry, such as Payment or Journal.',
     ),
-    group: textField("List all ledgers under this group."),
+    group: textField("List all ledgers under this group; with kind stock_item, its items."),
     company: companyField,
     page: pageField,
   },
@@ -154,13 +227,29 @@ const findMaster: Tool = {
     const query = args.text("query");
     const groupName = args.text("group");
     const page = args.page();
-    if (kind === "stock_item") {
-      return "Stock items are not available yet. They are planned for a later release.";
-    }
     const company = (await findCompany(call, args.text("company"))).name;
     const { shown } = call;
 
     if (query === undefined) {
+      if (kind === "stock_item") {
+        let items = await call.tally.stockItems(company);
+        if (groupName !== undefined) {
+          const groups = await call.tally.stockGroups(company);
+          const group = findNamed(call, groups, groupName, "stock group").name;
+          items = items.filter((i) => i.group === group);
+        }
+        const { rows, footer } = paginate(items, page, "items");
+        return lines(
+          `Stock items (${items.length}):`,
+          ...rows.map(
+            (i) =>
+              `${shown.text(i.name)}${i.unit ? ` (unit ${shown.text(i.unit)})` : ""}` +
+              `${i.group ? ` in ${shown.text(i.group)}` : ""}`,
+          ),
+          footer,
+          DATA_NOTE,
+        );
+      }
       if (kind === "group") {
         const { rows, footer } = paginate(await call.tally.groups(company), page, "groups");
         return lines(
@@ -210,7 +299,9 @@ const findMaster: Tool = {
           ? (["group"] as const)
           : kind === "voucher_type"
             ? (["voucherType"] as const)
-            : (["ledger", "group", "voucherType"] as const);
+            : kind === "stock_item"
+              ? (["stockItem"] as const)
+              : (["ledger", "group", "voucherType"] as const);
     const view = (name: string): string => shown.clean(name);
     // As names are shown, so characters that cannot be seen do not count.
     const asked = oneLine(query);
@@ -226,6 +317,11 @@ const findMaster: Tool = {
           `"${shown.clean(query)}". Closest names of every kind:`;
         matches = any;
       }
+    }
+    // A model often leaves the kind out when it means an item.
+    if (kind === undefined && !matches.some(close)) {
+      const items = await call.tally.findMaster(company, asked, { kinds: ["stockItem"], view });
+      matches = [...items, ...matches].toSorted((a, b) => b.score - a.score);
     }
     if (matches.length === 0) {
       return `Nothing is like "${shown.clean(query)}". Try a shorter part of the name.`;
@@ -244,7 +340,14 @@ const findMaster: Tool = {
       // By its name in Tally, which is not what the AI may have to use for it.
       const ledger = (await call.tally.ledgers(company)).find((l) => l.name === only.name)!;
       details = await ledgerDetails(call, company, ledger);
-    } else if (alike) {
+    } else {
+      const item = matches.find(
+        (m) =>
+          m.kind === "stockItem" && m.score === 1 && m.name.toLowerCase() === asked.toLowerCase(),
+      );
+      if (item) details = await stockDetails(call, company, item.name);
+    }
+    if (!only && alike) {
       details =
         `More than one ledger looks like "${view(asked)}". Ask the user to give one of them ` +
         "another name in Tally.";
@@ -636,7 +739,9 @@ const searchVouchers: Tool = {
   properties: {
     ...periodFields,
     ledger: textField("Ledger or party name."),
-    voucher_type: textField("For example Payment, Receipt, Journal, Contra, Sales."),
+    voucher_type: textField(
+      "For example Payment, Receipt, Journal, Contra, Sales, Purchase, Credit Note.",
+    ),
     text: textField(
       'Words in the narration, number, reference or ledger names. For one party, use "ledger".',
     ),
@@ -750,16 +855,23 @@ function lineDetail(call: Call, line: VoucherLine | VoucherDetail["lines"][numbe
   return out;
 }
 
-export function describeVoucher(call: Call, v: VoucherDetail): string {
+export function describeVoucher(call: Call, v: VoucherDetail, state?: string): string {
   const { shown } = call;
   return lines(
     `id ${entryId(v)}`,
     `voucher ${entryName(shown, v)} dated ${showDate(v.date)}`,
     v.cancelled && "This entry is CANCELLED.",
     v.optional && "This entry is OPTIONAL: it is not in the books yet.",
-    v.party !== "" && `party: ${shown.text(v.party)}`,
+    ...(v.voucher?.party
+      ? partyText(call, v.voucher, state)
+      : [v.party !== "" && `party: ${shown.text(v.party)}`]),
     ...v.lines.flatMap((line) => lineDetail(call, line)),
+    v.voucher?.items && "Items (their value is in the ledger lines above):",
+    ...itemText(call, v.voucher?.items),
     `total ${rupees(v.totalPaise)}`,
+    v.voucher?.referenceDate && `reference date: ${showDate(v.voucher.referenceDate)}`,
+    v.gstUncertain &&
+      "Tally marks this entry GST-uncertain: it is left out of GST returns until corrected in Tally.",
     v.narration !== "" && `narration: ${shown.text(v.narration, 1000)}`,
     v.reference !== "" && `reference: ${shown.text(v.reference)}`,
     v.voucher
@@ -779,7 +891,7 @@ const getVoucher: Tool = {
   properties: {
     id: textField("Entry id from search_vouchers or get_ledger_statement."),
     voucher_number: textField("Voucher number, if there is no id."),
-    voucher_type: textField("Payment, Receipt, Journal, ..."),
+    voucher_type: textField("Payment, Receipt, Journal, Sales, ..."),
     period: periodFields.period,
     company: companyField,
   },
@@ -793,9 +905,15 @@ const getVoucher: Tool = {
       throw new ToolError('Give "id" from search_vouchers, or "voucher_number".');
     }
     const company = (await findCompany(call, args.text("company"))).name;
-    if (id !== undefined) {
-      return lines(describeVoucher(call, await findVoucherById(call, company, id)), DATA_NOTE);
-    }
+    const describe = async (entry: string): Promise<string> => {
+      const found = await findVoucherById(call, company, entry);
+      let state: string | undefined;
+      if (call.shown.hide && found.voucher?.party) {
+        state = (await call.tally.companyTaxInfo(company)).state || undefined;
+      }
+      return lines(describeVoucher(call, found, state), DATA_NOTE);
+    };
+    if (id !== undefined) return describe(id);
     const period = range ?? financialYear(financialYearStart(call.today));
     const voucherType =
       typeName === undefined ? undefined : await findVoucherType(call, company, typeName);
@@ -833,10 +951,7 @@ const getVoucher: Tool = {
         DATA_NOTE,
       );
     }
-    return lines(
-      describeVoucher(call, await findVoucherById(call, company, entryId(only))),
-      DATA_NOTE,
-    );
+    return describe(entryId(only));
   },
 };
 

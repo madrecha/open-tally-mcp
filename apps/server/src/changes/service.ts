@@ -37,12 +37,14 @@ import {
   hasErrors,
   inspect,
   ledgerChanges,
-  loose,
   matchingVouchers,
   signature,
   type Inspection,
 } from "./inspect.ts";
+import { GST_UNCERTAIN } from "./invoice.ts";
 import { findInTally, type Finding } from "./outcome.ts";
+import { loose } from "./shared.ts";
+import { stockChanges } from "./stock.ts";
 import type { ChangeOrigin, ChangeOutcome, ChangeRequest, ChangeService } from "./types.ts";
 
 /** A refusal of something the user asked for on the web page. */
@@ -402,7 +404,7 @@ export class Changes implements ChangeService {
       const stored = drafts.require(id);
       log.record(stored, to, outcome.message);
       const { draft } = stored;
-      if (to === "posted" && draft.target === "ledger" && draft.operation === "create") {
+      if (to === "posted" && draft.target !== "voucher" && draft.operation === "create") {
         if (outcome.tallyId) own.add(draft.company, outcome.tallyId);
       }
       this.deps.note?.(`Draft ${id}: ${draft.operation} ${draft.target} ${to}.`);
@@ -551,11 +553,24 @@ export class Changes implements ChangeService {
         draft.operation === "create"
           ? await client.createVoucher(company, after, { requestId: id })
           : await client.alterVoucher(company, targetId, after, options);
-      return result(true, done.message, done);
+      const message = done.saved.gstUncertain ? `${done.message} ${GST_UNCERTAIN}` : done.message;
+      return result(true, message, done);
     }
-    // Nothing reaches here for a stock item while `inspect` refuses them.
     if (draft.target === "stock_item") {
-      throw new TallyError("unsupported", "Stock items cannot be changed here yet.");
+      if (draft.operation === "delete") {
+        const done = await client.deleteStockItem(company, targetId, options);
+        return result(true, done.message, done);
+      }
+      const done =
+        draft.operation === "create"
+          ? await client.createStockItem(company, StockItemSchema.parse(draft.after))
+          : await client.alterStockItem(
+              company,
+              targetId,
+              stockChanges(StockItemSchema.parse(draft.before), StockItemSchema.parse(draft.after)),
+              options,
+            );
+      return result(true, done.message, done);
     }
     if (draft.operation === "delete") {
       const done = await client.deleteLedger(company, targetId, options);
@@ -722,6 +737,17 @@ export class Changes implements ChangeService {
       if (hasErrors(inspection.messages) || inspection.after === null) {
         throw refusal(inspection.messages);
       }
+      const dropped = droppedFields(draft, request.after, inspection.after);
+      if (dropped.length > 0) {
+        throw refusal(
+          dropped.map((what) => ({
+            level: "error" as const,
+            message:
+              `The ${what} cannot be removed here: Tally would keep it or take it from the ` +
+              "ledger again. Keep it, or change it in Tally.",
+          })),
+        );
+      }
       const twin = this.#earlierTwin(draft.company, inspection, OPEN_OR_POSTED, id);
       const messages = twin ? [...inspection.messages, twin] : inspection.messages;
       if (!this.deps.drafts.edit(id, request.revision, inspection.after, messages)) {
@@ -874,6 +900,66 @@ function requestOf(stored: StoredDraft, edited?: Entry): ChangeRequest {
     : { target: "ledger", operation, company, targetId, after: ledger };
 }
 
+const STOCK_FIELDS = [
+  ["group", "stock group"],
+  ["unit", "unit"],
+  ["supplyType", "type of supply"],
+  ["hsn", "HSN code"],
+  ["hsnDescription", "HSN description"],
+  ["taxability", "taxability"],
+  ["gstRate", "GST rate"],
+  ["opening", "opening stock"],
+] as const;
+
+const PARTY_FIELDS = [
+  ["state", "party's state"],
+  ["gstin", "party's GSTIN"],
+  ["registrationType", "party's GST registration type"],
+  ["placeOfSupply", "place of supply"],
+] as const;
+
+/**
+ * The page sends the whole entry and leaves out what the user emptied. What Tally would keep all
+ * the same is named here, so that it is never kept silently. Ledgers differ: they always have kept
+ * what is left out.
+ */
+function droppedFields(draft: Draft, edited: Entry, result: Entry): string[] {
+  if (draft.target === "stock_item") {
+    const held = draft.before;
+    const now = edited as StockItem;
+    if (!held) return [];
+    const nonTaxable = now.taxability !== undefined && now.taxability !== "taxable";
+    return STOCK_FIELDS.filter(
+      ([key]) =>
+        held[key] !== undefined && now[key] === undefined && !(key === "gstRate" && nonTaxable),
+    ).map(([, what]) => what);
+  }
+  if (draft.target !== "voucher") return [];
+  const now = (edited as Voucher).party;
+  if (!now) return [];
+  const same = (party: Voucher["party"]): boolean =>
+    party !== undefined && loose(party.ledger) === loose(now.ledger);
+  const held = draft.before?.party;
+  // On a change to the same party Tally keeps what is left out.
+  const kept = same(held) ? held : undefined;
+  // Otherwise it is filled in from the ledger again, if the ledger has it.
+  const shown = draft.after?.party;
+  const filled = (result as Voucher).party;
+  return PARTY_FIELDS.filter(
+    ([key]) =>
+      now[key] === undefined &&
+      (kept?.[key] !== undefined ||
+        (same(shown) && shown?.[key] !== undefined && filled?.[key] !== undefined)),
+  ).map(([, what]) => what);
+}
+
+/** Totals alone do not tell two stock invoices apart. */
+const stockSignature = (v: Voucher): string =>
+  (v.items ?? [])
+    .map((i) => `${loose(i.item)} ${i.quantity} ${i.amountPaise}`)
+    .toSorted()
+    .join("\n");
+
 /** Whether `request` asks again for what an unfinished draft already holds. */
 function sameRequest(draft: Draft, request: ChangeRequest): boolean {
   if (
@@ -894,7 +980,8 @@ function sameRequest(draft: Draft, request: ChangeRequest): boolean {
       a.date === b.date &&
       (a.narration ?? "") === (b.narration ?? "") &&
       (a.reference ?? "") === (b.reference ?? "") &&
-      signature(ledgerPostings(a)) === signature(ledgerPostings(b))
+      signature(ledgerPostings(a)) === signature(ledgerPostings(b)) &&
+      stockSignature(a) === stockSignature(b)
     );
   }
   if (draft.target !== "voucher" && request.target !== "voucher") {
