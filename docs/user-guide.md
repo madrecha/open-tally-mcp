@@ -1,6 +1,6 @@
 # Open Tally MCP: user guide
 
-> **Version 0.2.0, for invited testers.** There is no public download. It has been tried with TallyPrime,
+> **Version 0.3.0, for invited testers.** There is no public download. It has been tried with TallyPrime,
 > licensed and in Education mode, and with one AI app (OpenCode). Parts
 > marked *(not tried yet)* have not been tried on a real PC. Use it with a copy of your company, not your live books, and keep your own Tally backup.
 
@@ -133,6 +133,9 @@ amounts and the tax. The party, the ledgers, the stock items and their units mus
 AI app to add a missing ledger or stock item first; add a missing unit in Tally.
 
 The program works out the party's total. It does not work out GST: it compares the GST given with the rates in Tally.
+For a party kept bill by bill, a new sale or purchase gets a new bill named after the invoice number (the supplier's
+number on a purchase), unless another bill is given. You see it before you approve. It has no due date unless you add one.
+
 A warning does not stop you, but read it before you approve:
 
 | Warning | What to do |
@@ -140,6 +143,8 @@ A warning does not stop you, but read it before you approve:
 | The GST differs from the rates in Tally, or it is IGST where CGST and SGST are due | Check the rate, the amounts and the place of supply. |
 | The GST could not be checked | A rate or a state is missing in Tally. Check the tax yourself. |
 | The entry would have no number | Your company numbers sales or credit notes by hand. Press **Edit** and type the number. |
+| The amount will be On Account | The invoice number is not known, for example because Tally gives it on saving. To track the invoice as a bill, press **Edit** and add the number or a bill. |
+| The party already has a bill of this name | The invoice may have been entered before. If it is a different one, press **Edit** and give another bill name; otherwise Tally adds it to the old bill. Bills already paid in full are not checked. |
 | The voucher number is already used, or has more than 16 characters | Use another number. |
 | A ledger or item has no Cess valuation type, or a unit has no UQC | Set it in Tally **before** you approve. |
 

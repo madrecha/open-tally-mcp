@@ -4,8 +4,6 @@ Changes that matter to users are listed here.
 
 ## 0.3.0
 
-Not released yet.
-
 - AI apps can prepare GST sales, purchases, credit notes and debit notes, with or without stock items, and
   change or delete them.
 - AI apps can find, add, change and delete stock items, with their unit, HSN and GST rate.
@@ -15,6 +13,9 @@ Not released yet.
 - Before you approve, you are warned of what would make Tally leave an invoice out of GST returns: wrong
   tax, a number missing, already used or too long, or GST details missing on an item, ledger or unit. If Tally still
   marks the entry so, the result says it.
+- A new sale or purchase for a party kept bill by bill gets a new bill named after the invoice number, or the
+  supplier's on a purchase. Without a number it is On Account, and a warning says so. You are also
+  warned when the party already has a bill of that name.
 - The web page shows, edits and compares invoices and stock items. Warnings also show on the closed card.
 - With private details hidden, AI apps no longer see the state of a party.
 - AI apps that support skills can read the guidance files directly.
