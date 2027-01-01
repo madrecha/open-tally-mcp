@@ -2,6 +2,7 @@ import {
   checkBalance,
   type Draft,
   formatMoney,
+  ledgerPostings,
   type LogEntry,
   type Mode,
   type Operation,
@@ -29,6 +30,10 @@ export const VOUCHER_TYPE_LABELS: Record<VoucherType, string> = {
   payment: "Payment",
   receipt: "Receipt",
   contra: "Contra",
+  sales: "Sales",
+  purchase: "Purchase",
+  credit_note: "Credit note",
+  debit_note: "Debit note",
 };
 
 export const OPERATION_LABELS: Record<Operation, string> = {
@@ -88,17 +93,19 @@ export const REGISTRATION_LABELS = {
 export function draftTitle(draft: Draft): string {
   const operation = OPERATION_LABELS[draft.operation];
   if (draft.target === "ledger") return `${operation} ledger`;
+  if (draft.target === "stock_item") return `${operation} stock item`;
   const voucher = draft.after ?? draft.before;
   return voucher ? `${operation} ${VOUCHER_TYPE_LABELS[voucher.type]}` : `${operation} entry`;
 }
 
 /** One line that identifies the entry: date, total and ledgers, or the ledger's name. */
 export function describeDraft(draft: Draft): string {
-  if (draft.target === "ledger") return (draft.after ?? draft.before)?.name ?? "";
+  if (draft.target !== "voucher") return (draft.after ?? draft.before)?.name ?? "";
   const voucher = draft.after ?? draft.before;
   if (!voucher) return "";
-  const total = formatMoney(checkBalance(voucher.lines).debitPaise);
-  const ledgers = voucher.lines.map((line) => line.ledger).join(", ");
+  const postings = ledgerPostings(voucher);
+  const total = formatMoney(checkBalance(postings).debitPaise);
+  const ledgers = postings.map((line) => line.ledger).join(", ");
   return `${formatDate(voucher.date)} · ₹${total} · ${ledgers}`;
 }
 

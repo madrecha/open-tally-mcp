@@ -5,11 +5,14 @@
 import {
   checkBalance,
   formatMoney,
+  isInvoice,
+  ledgerPostings,
   LedgerSchema,
   oneLine,
   quoted,
   stripHidden,
   VoucherSchema,
+  type Entry,
   type Ledger,
   type LockedLedger,
   type Settings,
@@ -37,8 +40,8 @@ import type { ChangeRequest } from "./types.ts";
 
 export interface Inspection {
   messages: ValidationMessage[];
-  before: Voucher | Ledger | null;
-  after: Voucher | Ledger | null;
+  before: Entry | null;
+  after: Entry | null;
   targetId: string | null;
   alterId: number | null;
   entryDate: string | null;
@@ -94,9 +97,14 @@ export async function inspect(
   request: ChangeRequest,
 ): Promise<Inspection> {
   await context.client.requireCompany(request.company);
-  return request.target === "voucher"
-    ? inspectVoucher(context, request)
-    : inspectLedger(context, request);
+  switch (request.target) {
+    case "voucher":
+      return inspectVoucher(context, request);
+    case "ledger":
+      return inspectLedger(context, request);
+    case "stock_item":
+      return refuse(error("Stock items cannot be changed here yet."));
+  }
 }
 
 async function inspectVoucher(
@@ -109,6 +117,10 @@ async function inspectVoucher(
     const parsed = VoucherSchema.safeParse(request.after);
     if (!parsed.success) return schemaErrors(parsed.error.issues);
     after = parsed.data;
+    // Not yet: the party and item ledgers and the items are not checked, and GST is not either.
+    if (isInvoice(after.type)) {
+      return refuse(error("GST invoices cannot be entered here yet.", "type"));
+    }
   }
 
   let current = null;
@@ -308,7 +320,7 @@ export async function matchingVouchers(
     { from: voucher.date, to: voucher.date, limit: 1000 },
     options,
   );
-  const wanted = signature(voucher.lines);
+  const wanted = signature(ledgerPostings(voucher));
   const matches = vouchers.filter((v) => v.tallyId !== ignore && signature(v.lines) === wanted);
   return { matches, complete };
 }
@@ -324,7 +336,7 @@ async function duplicates(
   if (!same) return [];
   // The number is part of the text, so one more copy makes a new warning.
   const more = matches.length > 1 ? ` There are ${matches.length} such entries.` : "";
-  const total = formatMoney(checkBalance(voucher.lines).debitPaise);
+  const total = formatMoney(checkBalance(ledgerPostings(voucher)).debitPaise);
   return [
     warning(
       `This may be a duplicate: Tally already has a ${quoted(same.voucherTypeName)} entry ` +

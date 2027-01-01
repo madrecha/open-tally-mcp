@@ -21,6 +21,9 @@
  * GET    /api/companies           CompaniesResponse
  * GET    /api/ledgers             MasterSearchQuery -> LedgerListResponse
  * GET    /api/groups              MasterSearchQuery -> GroupListResponse
+ * GET    /api/stock-items         MasterSearchQuery -> StockItemListResponse
+ * GET    /api/stock-groups        MasterSearchQuery -> StockGroupListResponse
+ * GET    /api/units               MasterSearchQuery -> UnitListResponse
  * GET    /api/drafts              DraftListQuery -> DraftListResponse
  * GET    /api/drafts/:id          DraftResponse
  * GET    /api/drafts/:id/duplicates -> DuplicatesResponse (entries that look like this one)
@@ -57,7 +60,14 @@ import { LedgerInputSchema } from "./ledger.ts";
 import { LogEntrySchema } from "./log.ts";
 import { NoteSchema, NoteTextSchema } from "./note.ts";
 import { ModeSchema, TallyAddressSchema } from "./settings.ts";
-import { IsoDateSchema, VoucherInputSchema, VoucherLineSchema } from "./voucher.ts";
+import { StockItemInputSchema } from "./stock.ts";
+import {
+  IsoDateSchema,
+  VoucherInputSchema,
+  VoucherItemSchema,
+  VoucherLineSchema,
+  VoucherPartySchema,
+} from "./voucher.ts";
 
 export const ApiErrorSchema = z.object({
   error: z.object({ message: z.string(), details: z.array(z.string()).optional() }),
@@ -147,7 +157,10 @@ export const ComparedVoucherSchema = z.object({
   narration: z.string().optional(),
   voucherNumber: z.string().optional(),
   reference: z.string().optional(),
+  party: VoucherPartySchema.optional(),
+  referenceDate: IsoDateSchema.optional(),
   lines: z.array(VoucherLineSchema),
+  items: z.array(VoucherItemSchema).optional(),
 });
 export type ComparedVoucher = z.infer<typeof ComparedVoucherSchema>;
 
@@ -185,6 +198,7 @@ const revision = z.int().min(1);
 export const DraftEditRequestSchema = z.discriminatedUnion("target", [
   z.object({ target: z.literal("voucher"), revision, after: VoucherInputSchema }),
   z.object({ target: z.literal("ledger"), revision, after: LedgerInputSchema }),
+  z.object({ target: z.literal("stock_item"), revision, after: StockItemInputSchema }),
 ]);
 export type DraftEditRequest = z.input<typeof DraftEditRequestSchema>;
 
@@ -308,6 +322,23 @@ export const GroupListResponseSchema = z.object({
   groups: z.array(z.object({ name: z.string(), parent: z.string() })),
 });
 export type GroupListResponse = z.infer<typeof GroupListResponseSchema>;
+
+/** Best matches first. `group` and `unit` are absent when the item has none. */
+export const StockItemListResponseSchema = z.object({
+  items: z.array(
+    z.object({ name: z.string(), group: z.string().optional(), unit: z.string().optional() }),
+  ),
+});
+export type StockItemListResponse = z.infer<typeof StockItemListResponseSchema>;
+
+/** `parent` is empty for a primary stock group. */
+export const StockGroupListResponseSchema = GroupListResponseSchema;
+export type StockGroupListResponse = GroupListResponse;
+
+export const UnitListResponseSchema = z.object({
+  units: z.array(z.object({ name: z.string() })),
+});
+export type UnitListResponse = z.infer<typeof UnitListResponseSchema>;
 
 export const UpdateStateSchema = z.enum([
   "not_checked",

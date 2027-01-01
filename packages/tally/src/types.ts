@@ -1,5 +1,16 @@
 /** Results of this package. Entry types that are written come from `@otm/shared`. */
-import type { BankDetails, BillReference, Paise, Side, TallyResult, Voucher } from "@otm/shared";
+import type {
+  BankDetails,
+  BillReference,
+  DutyHead,
+  Paise,
+  RegistrationType,
+  Side,
+  StockItem,
+  Taxability,
+  TallyResult,
+  Voucher,
+} from "@otm/shared";
 
 import type { Amount } from "./values.ts";
 
@@ -42,7 +53,8 @@ export interface VoucherTypeInfo {
   automaticNumbering: boolean;
 }
 
-export type MasterKind = "ledger" | "group" | "voucherType";
+/** `stockItem` is searched only when asked for. */
+export type MasterKind = "ledger" | "group" | "voucherType" | "stockItem";
 
 export interface MasterMatch {
   kind: MasterKind;
@@ -126,7 +138,11 @@ export interface VoucherDetail extends Omit<VoucherSummary, "lines"> {
   /** Set when an app gave the entry its own identifier; `otm-…` for entries made here. */
   remoteId: string;
   lines: VoucherLineDetail[];
-  /** The entry in the shared form, or `null` when that form cannot hold all of it. */
+  /**
+   * The entry in the shared form, or `null` when that form cannot hold all of it. For an invoice
+   * with stock, `lines` here still has every ledger posting, while `voucher.lines` leaves out the
+   * item ledgers, which are in `voucher.items`.
+   */
   voucher: Voucher | null;
   /** Why it cannot. An entry with anything here must not be altered. */
   unsupported: string[];
@@ -284,6 +300,77 @@ export interface StockLine {
   quantity: string;
   rate: string;
   valuePaise: Paise;
+}
+
+export interface StockItemInfo {
+  name: string;
+  aliases: string[];
+  /** Stock group; empty for none. */
+  group: string;
+  /** Empty for none. */
+  unit: string;
+  tallyId: string;
+  masterId: number;
+  alterId: number;
+  /** As Tally writes them, with the unit; empty when Tally gives none. */
+  closingQuantity: string;
+  closingRate: string;
+  closingValuePaise: Paise;
+}
+
+export interface StockItemDetail extends StockItemInfo {
+  item: StockItem;
+  /** Fields Tally holds a value for that `item` leaves out, in plain words. */
+  unsupported: string[];
+}
+
+export interface StockItemWriteResult extends WriteResult {
+  name: string;
+}
+
+export interface StockGroupInfo {
+  name: string;
+  /** Empty for a primary group. */
+  parent: string;
+  tallyId: string;
+}
+
+export interface UnitInfo {
+  name: string;
+  formalName: string;
+  /** Two units together, such as a box of ten. Not accepted on an entry here. */
+  compound: boolean;
+  decimalPlaces: number;
+}
+
+/** What the company has turned on, and its GST registration. */
+export interface CompanyTaxInfo {
+  gst: boolean;
+  /** Empty when Tally holds none. */
+  state: string;
+  gstin: string;
+  registrationType?: RegistrationType;
+  inventory: boolean;
+  /** Accounts integrated with inventory. */
+  integrated: boolean;
+  batches: boolean;
+  godowns: boolean;
+  billWise: boolean;
+}
+
+/** The GST details of one ledger, for checking the tax on an invoice. */
+export interface LedgerTaxInfo {
+  ledger: string;
+  /** Set for a GST duty ledger. */
+  dutyHead?: DutyHead;
+  taxability?: Taxability;
+  /** Total percent, from a sales or purchase ledger. */
+  gstRate?: string;
+  hsn?: string;
+  /** Of a party. */
+  state?: string;
+  gstin?: string;
+  registrationType?: RegistrationType;
 }
 
 export interface StockSummary {

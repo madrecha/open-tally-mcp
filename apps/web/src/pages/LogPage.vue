@@ -103,8 +103,8 @@ const keep = (days: LogRetention) => void guard.apply({ logRetentionDays: days }
 
 function title(entry: LogEntry): string {
   const side = entry.after ?? entry.before;
-  const what = side && "group" in side ? "ledger" : (side?.type ?? entry.target);
-  return `${OPERATION_LABELS[entry.operation]} ${what}`;
+  const what = side && "lines" in side ? side.type : entry.target;
+  return `${OPERATION_LABELS[entry.operation]} ${what.replace("_", " ")}`;
 }
 
 const page = ref<{ $el: HTMLElement } | null>(null);
@@ -237,7 +237,12 @@ useLayer({ actions: logActions });
           />
         </header>
         <div v-if="opened[entry.id]" class="card__body">
-          <EntryChange :operation="entry.operation" :before="entry.before" :after="entry.after" />
+          <EntryChange
+            :target="entry.target"
+            :operation="entry.operation"
+            :before="entry.before"
+            :after="entry.after"
+          />
         </div>
       </article>
 

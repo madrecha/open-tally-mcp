@@ -3,6 +3,7 @@ import {
   checkBalance,
   type ComparedVoucher,
   formatMoney,
+  ledgerPostings,
   type VoucherLine,
   VoucherTypeSchema,
 } from "@otm/shared";
@@ -24,7 +25,7 @@ const props = defineProps<{
   caption: string;
 }>();
 
-const balance = computed(() => checkBalance(props.voucher.lines));
+const balance = computed(() => checkBalance(ledgerPostings(props.voucher)));
 
 function typeLabel(type: string): string {
   const ours = VoucherTypeSchema.safeParse(type);
@@ -40,7 +41,20 @@ const header = computed(() => {
     { field: "reference", label: "Reference", value: voucher.reference ?? "" },
     { field: "narration", label: "Narration", value: voucher.narration ?? "" },
   ];
-  return rows.filter((row) => row.value || props.changed?.includes(row.field));
+  const shown = rows.filter((row) => row.value || props.changed?.includes(row.field));
+  const { party, referenceDate } = voucher;
+  const extra: { field: string; label: string; value: string }[] = [];
+  if (party) {
+    const details = [party.ledger, party.gstin, party.state, party.registrationType];
+    extra.push({ field: "party", label: "Party", value: details.filter(Boolean).join(", ") });
+    if (party.placeOfSupply) {
+      extra.push({ field: "place", label: "Place of supply", value: party.placeOfSupply });
+    }
+  }
+  if (referenceDate) {
+    extra.push({ field: "refDate", label: "Reference date", value: formatDate(referenceDate) });
+  }
+  return [...shown, ...extra];
 });
 
 const MARK_LABELS = { same: "", changed: "Changed", added: "Added", removed: "Removed" };
@@ -64,9 +78,9 @@ function bankText(line: VoucherLine): string {
     <dl class="facts">
       <template v-for="row in header" :key="row.field">
         <dt>{{ row.label }}</dt>
-        <dd :class="{ marked: changed?.includes(row.field) }">
+        <dd :class="{ marked: changed?.includes(row.field as HeaderField) }">
           {{ row.value || "(empty)" }}
-          <span v-if="changed?.includes(row.field)" class="tag">Changed</span>
+          <span v-if="changed?.includes(row.field as HeaderField)" class="tag">Changed</span>
         </dd>
       </template>
     </dl>
@@ -121,6 +135,23 @@ function bankText(line: VoucherLine): string {
             </td>
             <td class="num" :class="{ 'marked-cell': marks?.[index]?.fields.includes('amount') }">
               {{ line.side === "credit" ? formatMoney(line.amountPaise) : "" }}
+            </td>
+          </tr>
+          <!-- Plain until stock lines have columns of their own. Differences are not marked. -->
+          <tr v-for="(item, index) in voucher.items ?? []" :key="`item-${index}`">
+            <th scope="row">
+              {{ item.ledger }}
+              <div class="detail">
+                {{ item.item }}: {{ item.quantity }} {{ item.unit }} at {{ item.rate }}
+                <template v-if="item.discountPercent">less {{ item.discountPercent }}%</template>
+                <template v-if="item.description">({{ item.description }})</template>
+              </div>
+            </th>
+            <td class="num">
+              {{ item.side === "debit" ? formatMoney(item.amountPaise) : "" }}
+            </td>
+            <td class="num">
+              {{ item.side === "credit" ? formatMoney(item.amountPaise) : "" }}
             </td>
           </tr>
         </tbody>

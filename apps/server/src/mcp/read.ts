@@ -252,7 +252,12 @@ const findMaster: Tool = {
     return lines(
       heading,
       ...matches.map((m) => {
-        const label = m.kind === "voucherType" ? "voucher type" : m.kind;
+        const label =
+          m.kind === "voucherType"
+            ? "voucher type"
+            : m.kind === "stockItem"
+              ? "stock item"
+              : m.kind;
         const parent = m.parent ? `, under ${shown.text(m.parent)}` : "";
         return `- ${shown.text(m.name)} (${label}${parent})${m.score === 1 ? " — exact" : ""}`;
       }),

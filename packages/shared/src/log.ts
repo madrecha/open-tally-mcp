@@ -1,11 +1,8 @@
 import { z } from "zod";
 
 import { OperationSchema, TargetSchema } from "./draft.ts";
-import { LedgerSchema } from "./ledger.ts";
+import { EntrySchema } from "./entry.ts";
 import { ModeSchema } from "./settings.ts";
-import { VoucherSchema } from "./voucher.ts";
-
-const EntrySchema = z.union([VoucherSchema, LedgerSchema]).nullable();
 
 export const LogEntrySchema = z.object({
   id: z.string().min(1),
@@ -24,7 +21,8 @@ export const LogEntrySchema = z.object({
   message: z.string(),
   /** Posted, but Tally saved it differently from what was asked: the user should check it. */
   savedDifferently: z.boolean(),
-  before: EntrySchema,
-  after: EntrySchema,
+  /** `target` says which kind these are: a stock item can look like a ledger. */
+  before: EntrySchema.nullable(),
+  after: EntrySchema.nullable(),
 });
 export type LogEntry = z.infer<typeof LogEntrySchema>;

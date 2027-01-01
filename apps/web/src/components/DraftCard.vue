@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { checkBalance, type Draft, DUPLICATE_FIELD, formatMoney } from "@otm/shared";
+import {
+  checkBalance,
+  type Draft,
+  DUPLICATE_FIELD,
+  formatMoney,
+  ledgerPostings,
+} from "@otm/shared";
 import {
   Check,
   ChevronDown,
@@ -93,12 +99,15 @@ const summary = computed(() => {
   if (voucher.value) {
     return {
       date: formatDate(voucher.value.date),
-      text: voucher.value.lines.map((line) => line.ledger).join(", "),
-      amount: `₹${formatMoney(checkBalance(voucher.value.lines).debitPaise)}`,
+      text: ledgerPostings(voucher.value)
+        .map((line) => line.ledger)
+        .join(", "),
+      amount: `₹${formatMoney(checkBalance(ledgerPostings(voucher.value)).debitPaise)}`,
     };
   }
-  const ledger = props.draft.target === "ledger" ? (props.draft.after ?? props.draft.before) : null;
-  return { date: "", text: ledger?.name ?? "", amount: "" };
+  const master =
+    props.draft.target !== "voucher" ? (props.draft.after ?? props.draft.before) : null;
+  return { date: "", text: master?.name ?? "", amount: "" };
 });
 
 const comparing = ref(false);
@@ -187,7 +196,12 @@ async function reject(): Promise<void> {
       <template v-if="edit">
         <MessageBox v-if="edit.revision !== draft.revision" kind="warning" class="q-mb-md">
           Someone else changed this entry while you were editing. This is the new version:
-          <EntryChange :operation="draft.operation" :before="draft.before" :after="draft.after" />
+          <EntryChange
+            :target="draft.target"
+            :operation="draft.operation"
+            :before="draft.before"
+            :after="draft.after"
+          />
           <div class="actions">
             <q-btn
               outline
@@ -255,6 +269,7 @@ async function reject(): Promise<void> {
         <!-- The comparison of a new entry already shows it, beside the other one. -->
         <EntryChange
           v-if="!(suspected && comparing && draft.operation === 'create')"
+          :target="draft.target"
           :operation="draft.operation"
           :before="draft.before"
           :after="draft.after"

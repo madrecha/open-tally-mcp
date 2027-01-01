@@ -7,12 +7,12 @@ import {
   type Draft,
   type DraftListQuery,
   type DraftStatus,
-  type Ledger,
+  type Entry,
   type LockedLedger,
   type Mode,
   type TallyResult,
+  type Target,
   type ValidationMessage,
-  type Voucher,
 } from "@otm/shared";
 
 /** A draft with what the server keeps beside the shared form. */
@@ -27,13 +27,13 @@ export interface StoredDraft {
 
 export interface NewDraft {
   company: string;
-  target: "voucher" | "ledger";
+  target: Target;
   operation: Draft["operation"];
   targetId: string | null;
   originClient: string;
   messages: ValidationMessage[];
-  before: Voucher | Ledger | null;
-  after: Voucher | Ledger | null;
+  before: Entry | null;
+  after: Entry | null;
   alterId: number | null;
   entryDate: string | null;
   tallyKey: string | null;
@@ -196,11 +196,7 @@ export class DraftStore {
   }
 
   /** A deletion of this entry that still waits for the user. */
-  waitingDelete(
-    company: string,
-    target: "voucher" | "ledger",
-    tallyKey: string,
-  ): StoredDraft | null {
+  waitingDelete(company: string, target: Target, tallyKey: string): StoredDraft | null {
     const row = this.db
       .query<Row, [string, string, string]>(
         "SELECT * FROM drafts WHERE status = 'draft' AND company = ? AND target = ? " +
@@ -268,12 +264,7 @@ export class DraftStore {
   }
 
   /** Stores an edit and raises the revision, if the draft is still as the user saw it. */
-  edit(
-    id: string,
-    revision: number,
-    after: Voucher | Ledger,
-    messages: ValidationMessage[],
-  ): boolean {
+  edit(id: string, revision: number, after: Entry, messages: ValidationMessage[]): boolean {
     const { changes } = this.db
       .query(
         "UPDATE drafts SET after = ?, validation_messages = ?, revision = revision + 1, " +

@@ -9,6 +9,7 @@ import {
   resolveMode,
   VoucherSchema,
   VoucherTypeSchema,
+  type AccountingVoucherType,
   type BillReference,
   type BillType,
   type Draft,
@@ -30,7 +31,8 @@ import { showDate } from "./period.ts";
 import { amount, entryName, redactMessage, rupees } from "./text.ts";
 import { choiceField, companyField, readOnly, textField, type Tool } from "./tool.ts";
 
-const VOUCHER_TYPES: Record<VoucherType, readonly string[]> = {
+/** What `save_voucher` offers. It does not take GST invoices yet. */
+const VOUCHER_TYPES: Record<AccountingVoucherType, readonly string[]> = {
   journal: ["journalvoucher"],
   payment: ["paymentvoucher"],
   receipt: ["receiptvoucher"],
@@ -93,7 +95,7 @@ const messages = (call: Call, list: readonly ValidationMessage[], level: string)
  * the entry itself is there.
  */
 function wording({ operation, target }: Pick<Draft, "operation" | "target">) {
-  const what = target === "voucher" ? "entry" : "ledger";
+  const what = target === "voucher" ? "entry" : target === "ledger" ? "ledger" : "stock item";
   return {
     create: {
       pending: `The ${what} is NOT in Tally yet.`,
@@ -179,6 +181,13 @@ function voucherSummary(call: Call, voucher: Voucher): string[] {
   const { shown } = call;
   return [
     `${voucher.type} voucher dated ${showDate(voucher.date)}`,
+    ...(voucher.party ? [`party: ${shown.text(voucher.party.ledger)}`] : []),
+    ...(voucher.items ?? []).map(
+      (i) =>
+        `- item ${shown.text(i.item)}: ${i.quantity} ${shown.text(i.unit)} at ${i.rate}` +
+        `${i.discountPercent ? ` less ${i.discountPercent}%` : ""}, ${i.side} ` +
+        `${shown.text(i.ledger)} ${rupees(i.amountPaise)}`,
+    ),
     ...voucher.lines.flatMap((line) => [
       `- ${line.side} ${shown.text(line.ledger)}: ${rupees(line.amountPaise)}`,
       ...(line.bills ?? []).map(
@@ -840,7 +849,7 @@ const getDraft: Tool = {
     const clean = (text: string) => (call.shown.hide ? redactMessage(text) : text);
     const entry = draft.after ?? draft.before;
     return [
-      `Draft ${draft.id} (${draft.operation} ${draft.target}, ${call.shown.text(draft.company)}): ` +
+      `Draft ${draft.id} (${draft.operation} ${draft.target.replace("_", " ")}, ${call.shown.text(draft.company)}): ` +
         status(draft),
       link ? `Approve at: ${link}` : "",
       note ? `Tally: ${clean(call.shown.clean(note))}` : "",
@@ -849,7 +858,9 @@ const getDraft: Tool = {
         ? []
         : "lines" in entry
           ? voucherSummary(call, entry)
-          : ledgerSummary(call, entry)),
+          : draft.target === "ledger"
+            ? ledgerSummary(call, entry as Ledger)
+            : [`stock item ${call.shown.text(entry.name)}`]),
     ]
       .filter(Boolean)
       .join("\n");

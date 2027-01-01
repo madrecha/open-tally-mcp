@@ -1,7 +1,7 @@
 /** Everything that only reads from Tally. */
 import { quoted } from "@otm/shared";
 import { addMonths, Budget, monthStart, readInChunks } from "./chunks.ts";
-import { TallyError } from "./errors.ts";
+import { notYet, TallyError } from "./errors.ts";
 import { rank } from "./fuzzy.ts";
 import {
   collectionItems,
@@ -23,11 +23,13 @@ import { TallyTransport, type TransportOptions } from "./transport.ts";
 import type {
   AgeBucket,
   CompanyInfo,
+  CompanyTaxInfo,
   Completeness,
   GroupInfo,
   LedgerBalance,
   LedgerInfo,
   LedgerStatement,
+  LedgerTaxInfo,
   MasterKind,
   MasterMatch,
   Outstanding,
@@ -35,9 +37,12 @@ import type {
   ReadOptions,
   Report,
   StatementEntry,
+  StockGroupInfo,
+  StockItemInfo,
   StockSummary,
   TallyStatus,
   TrialBalance,
+  UnitInfo,
   VoucherDetail,
   VoucherSearch,
   VoucherSearchResult,
@@ -146,6 +151,33 @@ export class TallyReader {
     return collectionItems(xml, "GROUP").map(groupInfo);
   }
 
+  // ---- stock and GST facts: not built yet ----
+
+  stockItems(_company: string): Promise<StockItemInfo[]> {
+    return Promise.reject(notYet("Reading stock items"));
+  }
+
+  stockGroups(_company: string): Promise<StockGroupInfo[]> {
+    return Promise.reject(notYet("Reading stock groups"));
+  }
+
+  units(_company: string): Promise<UnitInfo[]> {
+    return Promise.reject(notYet("Reading units"));
+  }
+
+  companyTaxInfo(_company: string): Promise<CompanyTaxInfo> {
+    return Promise.reject(notYet("Reading the company's GST details"));
+  }
+
+  /** One answer for each name Tally has, with the details in force on `asOf` (default: today). */
+  ledgerTaxInfo(
+    _company: string,
+    _names: readonly string[],
+    _asOf?: string,
+  ): Promise<LedgerTaxInfo[]> {
+    return Promise.reject(notYet("Reading the GST details of ledgers"));
+  }
+
   async voucherTypes(company: string): Promise<VoucherTypeInfo[]> {
     await this.requireCompany(company);
     const xml = await this.transport.send(
@@ -166,6 +198,7 @@ export class TallyReader {
     options: { kinds?: MasterKind[]; limit?: number; view?: (name: string) => string } = {},
   ): Promise<MasterMatch[]> {
     const kinds = options.kinds ?? ["ledger", "group", "voucherType"];
+    if (kinds.includes("stockItem")) throw notYet("Searching stock items");
     const all: { kind: MasterKind; name: string; parent: string; names: string[] }[] = [];
     if (kinds.includes("ledger")) {
       for (const l of await this.ledgers(company)) {

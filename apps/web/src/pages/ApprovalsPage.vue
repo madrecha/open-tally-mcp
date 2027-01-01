@@ -396,7 +396,12 @@ watch(
         <DraftResult :draft="draft" />
         <details>
           <summary>Show the entry</summary>
-          <EntryChange :operation="draft.operation" :before="draft.before" :after="draft.after" />
+          <EntryChange
+            :target="draft.target"
+            :operation="draft.operation"
+            :before="draft.before"
+            :after="draft.after"
+          />
         </details>
       </article>
       <q-btn

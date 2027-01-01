@@ -1,6 +1,12 @@
 /** Looking in Tally to find out whether a change whose reply was lost arrived. */
-import { LedgerSchema, VoucherSchema, type Ledger, type Voucher } from "@otm/shared";
-import type { TallyClient } from "@otm/tally";
+import {
+  LedgerSchema,
+  ledgerPostings,
+  VoucherSchema,
+  type Ledger,
+  type Voucher,
+} from "@otm/shared";
+import { TallyError, type TallyClient } from "@otm/tally";
 
 import type { StoredDraft } from "../store/drafts.ts";
 import { ledgerChanges, loose, signature } from "./inspect.ts";
@@ -21,13 +27,20 @@ export async function findInTally(client: TallyClient, stored: StoredDraft): Pro
   const { draft } = stored;
   // A missing company would look like a missing entry.
   await client.requireCompany(draft.company);
-  return draft.target === "voucher" ? findVoucher(client, stored) : findLedger(client, stored);
+  switch (draft.target) {
+    case "voucher":
+      return findVoucher(client, stored);
+    case "ledger":
+      return findLedger(client, stored);
+    case "stock_item":
+      throw new TallyError("unsupported", "Stock items cannot be looked up yet.");
+  }
 }
 
 function voucherMatches(found: Voucher | null, wanted: Voucher): boolean {
   if (!found) return false;
   const key = (v: Voucher): string =>
-    [v.date, v.narration ?? "", v.reference ?? "", signature(v.lines)].join("\n\n");
+    [v.date, v.narration ?? "", v.reference ?? "", signature(ledgerPostings(v))].join("\n\n");
   return key(found) === key(wanted);
 }
 

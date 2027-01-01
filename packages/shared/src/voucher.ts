@@ -4,14 +4,47 @@
  *   returns a `Voucher`.
  * - `VoucherSchema` is the stored form (whole paise). Never feed one into the other's schema.
  *
- * Beta 2 adds GST and stock lines as new optional fields on the header or the lines.
+ * GST invoices (sales, purchase, credit and debit note) add `party`, `referenceDate` and `items`,
+ * all optional so that entries stored before them still parse. `lines` hold the party, tax and
+ * round-off ledgers and, without stock, the income or expense ledgers. An item carries its own
+ * sales or purchase ledger, so that ledger is not also a line: use `ledgerPostings` wherever every
+ * ledger of the voucher counts. On a purchase `reference` is the supplier's invoice number and
+ * `referenceDate` its date; on a credit or debit note they are the original invoice's.
  */
 import { z } from "zod";
 
-import { AmountInputSchema, formatMoney, type Paise, SideSchema } from "./money.ts";
+import {
+  DecimalInputSchema,
+  DecimalSchema,
+  PositiveDecimalInputSchema,
+  PositiveDecimalSchema,
+} from "./decimal.ts";
+import { GstinSchema, RegistrationTypeSchema } from "./ledger.ts";
+import { AmountInputSchema, formatMoney, type Paise, type Side, SideSchema } from "./money.ts";
 
-export const VoucherTypeSchema = z.enum(["journal", "payment", "receipt", "contra"]);
+export const ACCOUNTING_VOUCHER_TYPES = ["journal", "payment", "receipt", "contra"] as const;
+export const INVOICE_TYPES = ["sales", "purchase", "credit_note", "debit_note"] as const;
+export type AccountingVoucherType = (typeof ACCOUNTING_VOUCHER_TYPES)[number];
+export type InvoiceType = (typeof INVOICE_TYPES)[number];
+
+export const VoucherTypeSchema = z.enum([...ACCOUNTING_VOUCHER_TYPES, ...INVOICE_TYPES]);
 export type VoucherType = z.infer<typeof VoucherTypeSchema>;
+
+const INVOICES: ReadonlySet<string> = new Set(INVOICE_TYPES);
+
+/** Whether the type is a GST invoice: it names a party and may hold tax and stock lines. */
+export function isInvoice(type: VoucherType): type is InvoiceType {
+  return INVOICES.has(type);
+}
+
+/** The side of the sales or purchase ledger of an item; the party is on the other one. */
+export function itemSide(type: InvoiceType): Side {
+  return type === "sales" || type === "debit_note" ? "credit" : "debit";
+}
+
+export function partySide(type: InvoiceType): Side {
+  return itemSide(type) === "credit" ? "debit" : "credit";
+}
 
 export const IsoDateSchema = z.iso.date("Write the date as YYYY-MM-DD, for example 2027-04-01.");
 
@@ -55,6 +88,66 @@ export const VoucherLineSchema = z.strictObject({
 });
 export type VoucherLine = z.infer<typeof VoucherLineSchema>;
 
+export const VoucherPartySchema = z.strictObject({
+  ledger: name,
+  state: text.optional(),
+  gstin: GstinSchema.optional(),
+  registrationType: RegistrationTypeSchema.optional(),
+  /** A state name. */
+  placeOfSupply: text.optional(),
+});
+export type VoucherParty = z.infer<typeof VoucherPartySchema>;
+
+const DISCOUNT_TOO_HIGH = "A discount is at least 0 and under 100 percent.";
+
+const itemShape = {
+  item: name,
+  unit: name,
+  ledger: name,
+  side: SideSchema,
+  description: text.optional(),
+};
+
+/** A stock line. `amountPaise` is after the discount. */
+export const VoucherItemSchema = z.strictObject({
+  ...itemShape,
+  quantity: PositiveDecimalSchema,
+  rate: PositiveDecimalSchema,
+  discountPercent: DecimalSchema.refine((v) => Number(v) < 100, DISCOUNT_TOO_HIGH).optional(),
+  amountPaise: z.int().positive(),
+});
+export type VoucherItem = z.infer<typeof VoucherItemSchema>;
+
+/** One ledger and what is debited or credited to it. */
+export interface Posting {
+  ledger: string;
+  side: Side;
+  amountPaise: Paise;
+}
+
+/**
+ * Every ledger posting of a voucher: its lines, then the ledgers of its items, added up per ledger
+ * and side as Tally reports them. Totals, balance and duplicates are worked out from these.
+ */
+export function ledgerPostings(voucher: {
+  lines: ReadonlyArray<Posting>;
+  items?: ReadonlyArray<Posting> | undefined;
+}): Posting[] {
+  const out: Posting[] = voucher.lines.map(({ ledger, side, amountPaise }) => ({
+    ledger,
+    side,
+    amountPaise,
+  }));
+  const ofItems = new Map<string, Posting>();
+  for (const { ledger, side, amountPaise } of voucher.items ?? []) {
+    const key = `${side}\n${ledger.trim().toLowerCase()}`;
+    const held = ofItems.get(key);
+    if (held) held.amountPaise += amountPaise;
+    else ofItems.set(key, { ledger, side, amountPaise });
+  }
+  return [...out, ...ofItems.values()];
+}
+
 export interface BalanceResult {
   balanced: boolean;
   debitPaise: Paise;
@@ -92,10 +185,79 @@ const headerShape = {
   narration: text.optional(),
   voucherNumber: text.optional(),
   reference: text.optional(),
+  /** Invoices only. */
+  party: VoucherPartySchema.optional(),
+  /** Invoices only. */
+  referenceDate: IsoDateSchema.optional(),
 };
 
-function checkLines(lines: VoucherLine[], ctx: z.RefinementCtx): void {
-  const balance = checkBalance(lines);
+const TWO_LINES = "A voucher needs at least two lines.";
+
+const TYPE_WORDS: Record<VoucherType, string> = {
+  journal: "journal",
+  payment: "payment",
+  receipt: "receipt",
+  contra: "contra",
+  sales: "sales",
+  purchase: "purchase",
+  credit_note: "credit note",
+  debit_note: "debit note",
+};
+
+const INVOICE_FIELDS = [
+  ["party", "party details"],
+  ["referenceDate", "a reference date"],
+  ["items", "stock lines"],
+] as const;
+
+interface Checked {
+  type: VoucherType;
+  party?: VoucherParty | undefined;
+  referenceDate?: string | undefined;
+  lines: VoucherLine[];
+  items?: VoucherItem[] | undefined;
+}
+
+function checkInvoice(voucher: Checked, ctx: z.RefinementCtx): void {
+  const { type, party, lines } = voucher;
+  const issue = (message: string, path: (string | number)[]): void => {
+    ctx.addIssue({ code: "custom", message, path });
+  };
+  const words = TYPE_WORDS[type];
+  if (!isInvoice(type)) {
+    for (const [field, what] of INVOICE_FIELDS) {
+      if (voucher[field] !== undefined) issue(`A ${words} voucher cannot have ${what}.`, [field]);
+    }
+    return;
+  }
+  if (!party) {
+    issue(`A ${words} needs the party: the customer or supplier.`, ["party"]);
+  } else {
+    const wanted = party.ledger.toLowerCase();
+    const own = lines.filter((line) => line.ledger.toLowerCase() === wanted);
+    const side = partySide(type);
+    if (own.length === 0) {
+      issue(`Add a line for the party "${party.ledger}".`, ["party", "ledger"]);
+    } else if (!own.some((line) => line.side === side)) {
+      issue(`In a ${words} the party "${party.ledger}" is the ${side}.`, ["party", "ledger"]);
+    }
+  }
+  const side = itemSide(type);
+  voucher.items?.forEach((item, index) => {
+    if (item.side !== side) {
+      issue(`In a ${words} the ledger of an item is the ${side}.`, ["items", index, "side"]);
+    }
+  });
+}
+
+function checkLines(voucher: Checked, ctx: z.RefinementCtx): void {
+  const { lines } = voucher;
+  checkInvoice(voucher, ctx);
+  if (lines.length < 2 && !voucher.items) {
+    ctx.addIssue({ code: "custom", message: TWO_LINES, path: ["lines"] });
+    return;
+  }
+  const balance = checkBalance(ledgerPostings(voucher));
   if (balance.message !== null) {
     ctx.addIssue({ code: "custom", message: balance.message, path: ["lines"] });
   }
@@ -114,11 +276,15 @@ function checkLines(lines: VoucherLine[], ctx: z.RefinementCtx): void {
   });
 }
 
-const TWO_LINES = "A voucher needs at least two lines.";
+const NO_ITEMS = "Leave the stock lines out when there are none.";
 
 export const VoucherSchema = z
-  .strictObject({ ...headerShape, lines: z.array(VoucherLineSchema).min(2, TWO_LINES) })
-  .superRefine((voucher, ctx) => checkLines(voucher.lines, ctx));
+  .strictObject({
+    ...headerShape,
+    lines: z.array(VoucherLineSchema).min(1, TWO_LINES),
+    items: z.array(VoucherItemSchema).min(1, NO_ITEMS).optional(),
+  })
+  .superRefine(checkLines);
 export type Voucher = z.infer<typeof VoucherSchema>;
 
 const BillReferenceInputSchema = z
@@ -146,7 +312,25 @@ const VoucherLineInputSchema = z
     return { ...line, side: debit !== undefined ? "debit" : "credit", amountPaise };
   });
 
+const VoucherItemInputSchema = z
+  .strictObject({
+    ...itemShape,
+    quantity: PositiveDecimalInputSchema,
+    rate: PositiveDecimalInputSchema,
+    discountPercent: DecimalInputSchema.refine(
+      (v) => Number(v) < 100,
+      DISCOUNT_TOO_HIGH,
+    ).optional(),
+    /** Rupees, after the discount. */
+    amount: AmountInputSchema,
+  })
+  .transform(({ amount, ...item }): VoucherItem => ({ ...item, amountPaise: amount }));
+
 export const VoucherInputSchema = z
-  .strictObject({ ...headerShape, lines: z.array(VoucherLineInputSchema).min(2, TWO_LINES) })
-  .superRefine((voucher, ctx) => checkLines(voucher.lines, ctx));
+  .strictObject({
+    ...headerShape,
+    lines: z.array(VoucherLineInputSchema).min(1, TWO_LINES),
+    items: z.array(VoucherItemInputSchema).min(1, NO_ITEMS).optional(),
+  })
+  .superRefine(checkLines);
 export type VoucherInput = z.input<typeof VoucherInputSchema>;

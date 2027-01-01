@@ -4,6 +4,7 @@ import type {
   Ledger,
   Note,
   Settings,
+  StockItem,
   TallyResult,
   ValidationMessage,
   Voucher,
@@ -38,7 +39,18 @@ export type ChangeRequest =
       date?: string;
       after: Ledger;
     }
-  | { target: "ledger"; operation: "delete"; company: string; targetId: string; date?: string };
+  | { target: "ledger"; operation: "delete"; company: string; targetId: string; date?: string }
+  | { target: "stock_item"; operation: "create"; company: string; after: StockItem }
+  | {
+      target: "stock_item";
+      operation: "alter";
+      company: string;
+      /** The item's present name. */
+      targetId: string;
+      date?: string;
+      after: StockItem;
+    }
+  | { target: "stock_item"; operation: "delete"; company: string; targetId: string; date?: string };
 
 export type ChangeOutcome =
   /** Nothing was stored or sent. The messages say how to fix the request. */

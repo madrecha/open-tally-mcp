@@ -3,11 +3,13 @@
  * back afterwards. See docs/tally-notes.md for what was observed.
  */
 import {
+  isInvoice,
   LedgerSchema,
   quoted,
   VoucherSchema,
   type Ledger,
   type RegistrationType,
+  type StockItem,
   type Voucher,
   type VoucherLine,
   type VoucherType,
@@ -15,7 +17,7 @@ import {
   type ContactField,
 } from "@otm/shared";
 
-import { TallyError, type NeedsCheck } from "./errors.ts";
+import { notYet, TallyError, type NeedsCheck } from "./errors.ts";
 import { lockedMessage, matchLines } from "./locked.ts";
 import { collectionItems, importResult, type ImportResult } from "./parse.ts";
 import { findLedger, remoteIdFor, TallyReader } from "./reader.ts";
@@ -23,6 +25,8 @@ import { collectionRequest, importRequest } from "./requests.ts";
 import type {
   LedgerInfo,
   LedgerWriteResult,
+  StockItemDetail,
+  StockItemWriteResult,
   VoucherDetail,
   VoucherWriteResult,
   WriteResult,
@@ -35,7 +39,16 @@ const TYPE_NAMES: Record<VoucherType, string> = {
   payment: "Payment",
   receipt: "Receipt",
   contra: "Contra",
+  sales: "Sales",
+  purchase: "Purchase",
+  credit_note: "Credit Note",
+  debit_note: "Debit Note",
 };
+
+/** Invoices need other forms than `voucherBody` writes. Refused until those are built. */
+function refuseInvoice(voucher: Voucher): void {
+  if (isInvoice(voucher.type)) throw notYet("Saving GST invoices");
+}
 
 const BILL_TYPES = {
   new: "New Ref",
@@ -81,6 +94,7 @@ export class TallyClient extends TallyReader {
     options: { requestId: string },
   ): Promise<VoucherWriteResult> {
     const voucher = VoucherSchema.parse(input);
+    refuseInvoice(voucher);
     const remoteId = remoteIdFor(options.requestId);
     await this.requireDates(company, { from: voucher.date, to: voucher.date });
     // Looks only in the voucher's own month, so that posting stays quick.
@@ -127,6 +141,7 @@ export class TallyClient extends TallyReader {
     options: ChangeOptions = {},
   ): Promise<VoucherWriteResult> {
     const voucher = VoucherSchema.parse(input);
+    refuseInvoice(voucher);
     const current = await this.#current(company, tallyId, options);
     if (!current.voucher) {
       throw new TallyError(
@@ -255,6 +270,35 @@ export class TallyClient extends TallyReader {
       if (!found) throw this.unknownLedger(line.ledger, ledgers);
       return { ...line, ledger: found.name };
     });
+  }
+
+  // ---- stock items: not built yet ----
+
+  /** An item in the shared form, with the GST details in force on `asOf` (default: today). */
+  getStockItem(_company: string, _name: string, _asOf?: string): Promise<StockItemDetail | null> {
+    return Promise.reject(notYet("Reading stock items"));
+  }
+
+  createStockItem(_company: string, _item: StockItem): Promise<StockItemWriteResult> {
+    return Promise.reject(notYet("Creating stock items"));
+  }
+
+  /** `changes` as for `alterLedger`: what is left out is kept. `name` is the present one. */
+  alterStockItem(
+    _company: string,
+    _name: string,
+    _changes: StockItem,
+    _options: ChangeOptions = {},
+  ): Promise<StockItemWriteResult> {
+    return Promise.reject(notYet("Changing stock items"));
+  }
+
+  deleteStockItem(
+    _company: string,
+    _name: string,
+    _options: ChangeOptions = {},
+  ): Promise<WriteResult> {
+    return Promise.reject(notYet("Deleting stock items"));
   }
 
   // ---- ledgers ----

@@ -15,6 +15,10 @@ export type TallyErrorCode =
   | "busy"
   | "incomplete";
 
+/** For what the interface names but this package cannot do yet. */
+export const notYet = (what: string): TallyError =>
+  new TallyError("unsupported", `${what} is not available yet.`);
+
 /** An entry that may have been left behind and should be looked at in Tally. */
 export interface NeedsCheck {
   voucherTypeName: string;

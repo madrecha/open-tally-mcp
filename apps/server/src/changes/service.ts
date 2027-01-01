@@ -5,12 +5,15 @@
  * an approval, never overlap. Status changes are also guarded in the database.
  */
 import {
+  ledgerPostings,
   LedgerSchema,
   quoted,
   resolveMode,
   TEXT_MAX_LENGTH,
+  StockItemSchema,
   VoucherSchema,
   type Draft,
+  type Entry,
   type DraftStatus,
   DUPLICATE_FIELD,
   type ComparedVoucher,
@@ -18,6 +21,7 @@ import {
   type DuplicatesResponse,
   type Ledger,
   type Settings,
+  type StockItem,
   type TallyResult,
   type ValidationMessage,
   type Voucher,
@@ -225,7 +229,7 @@ export class Changes implements ChangeService {
     asOf: number = Date.now(),
   ): Draft[] {
     const since = new Date(asOf - RECENT_MS).toISOString();
-    const wanted = signature(entry.lines);
+    const wanted = signature(ledgerPostings(entry));
     return this.deps.drafts
       .recentCreates(company, entry.date, since)
       .map(({ draft }) => draft)
@@ -235,7 +239,7 @@ export class Changes implements ChangeService {
           statuses.includes(draft.status) &&
           draft.target === "voucher" &&
           draft.after !== null &&
-          signature(draft.after.lines) === wanted,
+          signature(ledgerPostings(draft.after)) === wanted,
       );
   }
 
@@ -549,6 +553,10 @@ export class Changes implements ChangeService {
           : await client.alterVoucher(company, targetId, after, options);
       return result(true, done.message, done);
     }
+    // Nothing reaches here for a stock item while `inspect` refuses them.
+    if (draft.target === "stock_item") {
+      throw new TallyError("unsupported", "Stock items cannot be changed here yet.");
+    }
     if (draft.operation === "delete") {
       const done = await client.deleteLedger(company, targetId, options);
       return result(true, done.message, done);
@@ -704,7 +712,7 @@ export class Changes implements ChangeService {
         throw new ChangeError(422, "A delete has nothing to edit. Approve or reject it.");
       }
       if (draft.target !== request.target) {
-        throw new ChangeError(422, "A voucher draft stays a voucher, and a ledger draft a ledger.");
+        throw new ChangeError(422, "An edit cannot turn a draft into another kind of entry.");
       }
       if (resolveMode(this.deps.settings(), draft.company) === "read_only") {
         throw new ChangeError(409, READ_ONLY);
@@ -773,7 +781,9 @@ export class Changes implements ChangeService {
 
 /** `DraftEditRequest` after parsing: rupee amounts have become paise. */
 export type DraftEditRequestParsed = { revision: number } & (
-  { target: "voucher"; after: Voucher } | { target: "ledger"; after: Ledger }
+  | { target: "voucher"; after: Voucher }
+  | { target: "ledger"; after: Ledger }
+  | { target: "stock_item"; after: StockItem }
 );
 
 const refused = (message: string): ChangeOutcome => ({
@@ -821,16 +831,21 @@ const compared = (v: VoucherDetail): ComparedVoucher => ({
   ...(v.narration === "" ? {} : { narration: v.narration }),
   ...(v.voucherNumber === "" ? {} : { voucherNumber: v.voucherNumber }),
   ...(v.reference === "" ? {} : { reference: v.reference }),
-  lines: v.lines,
+  // An invoice with stock keeps its item ledgers in `items`, not among the lines.
+  ...(v.voucher?.items ? { lines: v.voucher.lines, items: v.voucher.items } : { lines: v.lines }),
+  ...(v.voucher?.party ? { party: v.voucher.party } : {}),
+  ...(v.voucher?.referenceDate ? { referenceDate: v.voucher.referenceDate } : {}),
 });
 
 const ledgerOf = (value: Draft["after"]): Ledger => {
-  if (value === null || "lines" in value) throw new Error("Not a ledger.");
-  return value;
+  if (value === null || !("group" in value) || value.group === undefined) {
+    throw new Error("Not a ledger.");
+  }
+  return value as Ledger;
 };
 
 /** The request a draft stands for, optionally with an edited entry. */
-function requestOf(stored: StoredDraft, edited?: Voucher | Ledger): ChangeRequest {
+function requestOf(stored: StoredDraft, edited?: Entry): ChangeRequest {
   const { draft, entryDate } = stored;
   const { company, operation } = draft;
   const targetId = draft.targetId ?? "";
@@ -844,6 +859,13 @@ function requestOf(stored: StoredDraft, edited?: Voucher | Ledger): ChangeReques
     return operation === "create"
       ? { target: "voucher", operation, company, after: voucher }
       : { target: "voucher", operation, company, targetId, ...date, after: voucher };
+  }
+  if (draft.target === "stock_item") {
+    if (operation === "delete") return { target: "stock_item", operation, company, targetId };
+    const item = StockItemSchema.parse(after);
+    return operation === "create"
+      ? { target: "stock_item", operation, company, after: item }
+      : { target: "stock_item", operation, company, targetId, after: item };
   }
   if (operation === "delete") return { target: "ledger", operation, company, targetId };
   const ledger = LedgerSchema.parse(after);
@@ -872,10 +894,10 @@ function sameRequest(draft: Draft, request: ChangeRequest): boolean {
       a.date === b.date &&
       (a.narration ?? "") === (b.narration ?? "") &&
       (a.reference ?? "") === (b.reference ?? "") &&
-      signature(a.lines) === signature(b.lines)
+      signature(ledgerPostings(a)) === signature(ledgerPostings(b))
     );
   }
-  if (draft.target === "ledger" && request.target === "ledger") {
+  if (draft.target !== "voucher" && request.target !== "voucher") {
     return loose(draft.after.name) === loose(request.after.name);
   }
   return false;

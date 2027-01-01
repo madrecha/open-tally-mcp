@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { formatMoney, type LockedLedger, type Voucher, VoucherTypeSchema } from "@otm/shared";
+import {
+  ACCOUNTING_VOUCHER_TYPES,
+  formatMoney,
+  type LockedLedger,
+  type Voucher,
+} from "@otm/shared";
 import { Lock, Plus, Trash2, Undo2, X } from "@lucide/vue";
 import { computed, nextTick, ref } from "vue";
 
@@ -35,7 +40,7 @@ const props = defineProps<{
 }>();
 
 const sum = computed(() => totals(props.form));
-const types = VoucherTypeSchema.options.map((value) => ({
+const types = ACCOUNTING_VOUCHER_TYPES.map((value) => ({
   value,
   label: VOUCHER_TYPE_LABELS[value],
 }));

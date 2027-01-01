@@ -1,12 +1,13 @@
 import { z } from "zod";
 
 import { LedgerSchema } from "./ledger.ts";
+import { StockItemSchema } from "./stock.ts";
 import { VoucherSchema } from "./voucher.ts";
 
 export const OperationSchema = z.enum(["create", "alter", "delete"]);
 export type Operation = z.infer<typeof OperationSchema>;
 
-export const TargetSchema = z.enum(["voucher", "ledger"]);
+export const TargetSchema = z.enum(["voucher", "ledger", "stock_item"]);
 export type Target = z.infer<typeof TargetSchema>;
 
 export const DraftStatusSchema = z.enum([
@@ -77,7 +78,7 @@ const draftShape = {
   id: z.string().min(1),
   company: z.string().min(1),
   operation: OperationSchema,
-  /** Tally's identifier (or the ledger name) of the existing entry. `null` for a create. */
+  /** Tally's identifier (or the ledger's or stock item's name) of the existing entry. `null` for a create. */
   targetId: z.string().nullable(),
   status: DraftStatusSchema,
   /** Starts at 1 and goes up each time the content is edited. Approval names the one it saw. */
@@ -105,6 +106,12 @@ export const DraftSchema = z
       target: z.literal("ledger"),
       before: LedgerSchema.nullable(),
       after: LedgerSchema.nullable(),
+    }),
+    z.object({
+      ...draftShape,
+      target: z.literal("stock_item"),
+      before: StockItemSchema.nullable(),
+      after: StockItemSchema.nullable(),
     }),
   ])
   .superRefine((draft, ctx) => {
