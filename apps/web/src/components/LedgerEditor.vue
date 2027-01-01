@@ -57,6 +57,13 @@ const sides = [
       label="Bill-by-bill"
     />
     <q-input v-model="form.creditDays" outlined dense inputmode="numeric" label="Credit days" />
+    <q-input v-model="form.contactName" outlined dense label="Contact name" />
+    <q-input v-model="form.phone" outlined dense inputmode="tel" label="Phone no." />
+    <q-input v-model="form.mobile" outlined dense inputmode="tel" label="Mobile no." />
+    <q-input v-model="form.fax" outlined dense inputmode="tel" label="Fax no." />
+    <q-input v-model="form.email" outlined dense inputmode="email" label="E-mail" />
+    <q-input v-model="form.emailCc" outlined dense label="CC to" />
+    <q-input v-model="form.website" outlined dense inputmode="url" label="Website" />
     <q-input
       v-model="form.openingAmount"
       outlined

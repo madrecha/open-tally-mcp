@@ -91,7 +91,7 @@ ChatGPT desktop, Gemini CLI, LM Studio and Cline. *(None of these has been tried
 computer. That includes party names, amounts and narrations. Choose a provider you are allowed to use for your
 clients' data, and check its terms first.
 
-To hide PAN, GSTIN, bank, phone, email and address details from AI apps, turn on **Settings > Privacy > Hide sensitive
+To hide PAN, GSTIN, bank, contact name, phone, email and address details from AI apps, turn on **Settings > Privacy > Hide sensitive
 details from AI apps**. It is off until you turn it on. It does not hide names or amounts. Some GST questions may
 then not be answered.
 

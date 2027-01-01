@@ -91,6 +91,13 @@ describe("money entry", () => {
     if (draft?.target !== "ledger" || !draft.after) throw new Error("no ledger");
     const entry = toLedgerForm(draft.after);
     expect(toLedgerInput(entry)).toMatchObject({ ok: true, input: { creditDays: 30 } });
+    const held = { ...draft.after, email: "a@example.com" };
+    const edited = toLedgerForm(held);
+    edited.email = " ";
+    edited.mobile = "+91 90000 00002";
+    const result = toLedgerInput(edited, held);
+    expect(result).toMatchObject({ ok: true, input: { email: "", mobile: "+91 90000 00002" } });
+    expect(result.ok && "fax" in result.input).toBe(false);
     entry.gstin = "123";
     expect(toLedgerInput(entry).ok).toBe(false);
   });

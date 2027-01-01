@@ -16,6 +16,7 @@ import {
   type ValidationMessage,
   type Voucher,
   type VoucherLine,
+  CONTACT_FIELDS,
 } from "@otm/shared";
 import {
   lockedMessage,
@@ -348,7 +349,11 @@ async function inspectLedger(
   let after: Ledger | null = null;
   if (input) {
     // A change keeps the fields it does not mention.
-    after = current ? { ...current.ledger, ...input } : input;
+    after = current ? { ...current.ledger, ...input } : { ...input };
+    // Clearing a contact detail that Tally does not hold is no change.
+    for (const field of CONTACT_FIELDS) {
+      if (after[field] === "" && current?.ledger[field] === undefined) delete after[field];
+    }
     const clash = matchLedger(ledgers, input.name);
     // A new name must not read the same as another ledger's. A name left as it is may.
     const twin =
@@ -401,7 +406,7 @@ async function inspectLedger(
 
 const MAILING = ["address", "state", "country", "pincode"] as const;
 const GST = ["gstin", "registrationType"] as const;
-const PLAIN = ["billWise", "creditDays", "openingBalance"] as const;
+const PLAIN = ["billWise", "creditDays", "openingBalance", ...CONTACT_FIELDS] as const;
 
 /**
  * What to send to Tally to turn `before` into `after`. Unchanged details are left out, so Tally

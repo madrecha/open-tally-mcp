@@ -1,4 +1,6 @@
 import {
+  CONTACT_FIELDS,
+  type ContactField,
   type Ledger,
   type LedgerInput,
   LedgerInputSchema,
@@ -9,7 +11,7 @@ import {
 
 import type { FormResult } from "./voucherForm.ts";
 
-export interface LedgerForm {
+export interface LedgerForm extends Record<ContactField, string> {
   name: string;
   group: string;
   address: string;
@@ -33,6 +35,13 @@ export function toLedgerForm(ledger: Ledger): LedgerForm {
     country: ledger.country ?? "",
     pincode: ledger.pincode ?? "",
     gstin: ledger.gstin ?? "",
+    contactName: ledger.contactName ?? "",
+    phone: ledger.phone ?? "",
+    mobile: ledger.mobile ?? "",
+    fax: ledger.fax ?? "",
+    email: ledger.email ?? "",
+    emailCc: ledger.emailCc ?? "",
+    website: ledger.website ?? "",
     registrationType: ledger.registrationType ?? "",
     billWise: ledger.billWise ?? null,
     creditDays: ledger.creditDays === undefined ? "" : String(ledger.creditDays),
@@ -43,7 +52,8 @@ export function toLedgerForm(ledger: Ledger): LedgerForm {
 
 const optional = (text: string): string | undefined => text.trim() || undefined;
 
-export function toLedgerInput(form: LedgerForm): FormResult<LedgerInput> {
+/** `original` is the ledger being edited: a contact detail blanked since then is cleared. */
+export function toLedgerInput(form: LedgerForm, original?: Ledger): FormResult<LedgerInput> {
   const errors: string[] = [];
   if (!form.name.trim()) errors.push("Enter the ledger name.");
   if (!form.group.trim()) errors.push("Enter the group.");
@@ -66,6 +76,10 @@ export function toLedgerInput(form: LedgerForm): FormResult<LedgerInput> {
       ? { amount: form.openingAmount.trim(), side: form.openingSide }
       : undefined,
   };
+  for (const field of CONTACT_FIELDS) {
+    const value = optional(form[field]) ?? (original?.[field] === undefined ? undefined : "");
+    if (value !== undefined) input[field] = value;
+  }
   const parsed = LedgerInputSchema.safeParse(input);
   if (parsed.success) return { ok: true, input };
   return { ok: false, errors: [...new Set(parsed.error.issues.map((issue) => issue.message))] };

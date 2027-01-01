@@ -771,6 +771,33 @@ describe("ledgers", () => {
     expect(other.status).toBe("refused");
   });
 
+  test("contact details are changed and cleared only where asked", async () => {
+    direct();
+    const base = { target: "ledger", company: h.company } as const;
+    const party = { name: "New Party", group: "Sundry Debtors" };
+    const made = await submit({
+      ...base,
+      operation: "create",
+      after: { ...party, mobile: "+91 90000 00002", email: "a@example.com", fax: "" },
+    });
+    expect(made.status).toBe("posted");
+    expect(draftOf(made).after).not.toHaveProperty("fax");
+
+    const changed = await submit({
+      ...base,
+      operation: "alter",
+      targetId: "New Party",
+      after: { ...party, email: "", website: "" },
+    });
+    expect(changed.status).toBe("posted");
+    expect(draftOf(changed).after).toMatchObject({ mobile: "+91 90000 00002", email: "" });
+    expect(draftOf(changed).after).not.toHaveProperty("website");
+    const sent = h.fake.requests.findLast((r) => r.includes('ACTION="Alter"')) ?? "";
+    expect(sent).toContain("<EMAIL></EMAIL>");
+    expect(sent).not.toContain("LEDGERMOBILE>");
+    expect(sent).not.toContain("WEBSITE>");
+  });
+
   test("an entry is written to a ledger under its real name, emoji and all", async () => {
     const name = "Puja \u2764\uFE0F Fund";
     h.fake.addLedger(name, "Indirect Expenses");

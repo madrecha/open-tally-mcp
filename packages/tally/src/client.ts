@@ -11,6 +11,8 @@ import {
   type Voucher,
   type VoucherLine,
   type VoucherType,
+  CONTACT_FIELDS,
+  type ContactField,
 } from "@otm/shared";
 
 import { TallyError, type NeedsCheck } from "./errors.ts";
@@ -278,6 +280,7 @@ export class TallyClient extends TallyReader {
       pincode: childText(mailing, "PINCODE"),
       gstin: childText(gst, "GSTIN"),
       registrationType,
+      ...Object.fromEntries(CONTACT_FIELDS.map((f) => [f, childText(node, CONTACT_TAGS[f])])),
     };
     const raw = {
       name: info.name,
@@ -313,7 +316,7 @@ export class TallyClient extends TallyReader {
         company,
         fetch:
           "NAME,ISBILLWISEON,BILLCREDITPERIOD,OPENINGBALANCE,LEDMAILINGDETAILS.*," +
-          "LEDGSTREGDETAILS.*",
+          `LEDGSTREGDETAILS.*,${Object.values(CONTACT_TAGS).join(",")}`,
         filter: `$MasterID = ${masterId}`,
       }),
     );
@@ -608,6 +611,11 @@ function ledgerXml(
   if (ledger.creditDays !== undefined) {
     xml += tag("BILLCREDITPERIOD", `${ledger.creditDays} Days`);
   }
+  // Plain fields. Tally keeps one that is not sent, and clears one sent empty.
+  for (const field of CONTACT_FIELDS) {
+    const value = ledger[field];
+    if (value !== undefined) xml += tag(CONTACT_TAGS[field], value);
+  }
   const mailing = inForce(children(existing, "LEDMAILINGDETAILS.LIST").filter(hasValue));
   const mailingName = childText(mailing, "MAILINGNAME");
   // A mailing name of its own is left alone. One that was just the ledger's name follows a rename.
@@ -692,7 +700,24 @@ function render(node: XmlNode): string {
   return `<${node.name}${attrs}>${inner}</${node.name}>`;
 }
 
+const CONTACT_TAGS: Record<ContactField, string> = {
+  contactName: "LEDGERCONTACT",
+  phone: "LEDGERPHONE",
+  mobile: "LEDGERMOBILE",
+  fax: "LEDGERFAX",
+  email: "EMAIL",
+  emailCc: "EMAILCC",
+  website: "WEBSITE",
+};
+
 const FIELD_LABELS: Record<string, string> = {
+  contactName: "contact name",
+  phone: "phone number",
+  mobile: "mobile number",
+  fax: "fax number",
+  email: "e-mail",
+  emailCc: "CC e-mail",
+  website: "website",
   gstin: "GSTIN",
   pincode: "pincode",
   registrationType: "GST registration type",
@@ -737,7 +762,14 @@ function confirmLedger(saved: Ledger, sent: Ledger): void {
   const differs: string[] = [];
   if (text(saved.name) !== text(sent.name)) differs.push("name");
   if (saved.group.toLowerCase() !== sent.group.toLowerCase()) differs.push("group");
-  for (const field of ["address", "state", "country", "pincode", "gstin"] as const) {
+  for (const field of [
+    "address",
+    "state",
+    "country",
+    "pincode",
+    "gstin",
+    ...CONTACT_FIELDS,
+  ] as const) {
     if (sent[field] !== undefined && text(saved[field]) !== text(sent[field])) differs.push(field);
   }
   const type = sent.registrationType;

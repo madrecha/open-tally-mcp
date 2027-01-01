@@ -156,6 +156,13 @@ async function writes(c: string): Promise<void> {
     registrationType: "regular",
     billWise: true,
     creditDays: 15,
+    contactName: `${P} Person & <co>`,
+    phone: "020 0000 0000",
+    mobile: "+91 90000 00002",
+    fax: "020 0000 0001",
+    email: "otm-test@example.com",
+    emailCc: "a@example.com, b@example.com",
+    website: "https://example.com/?a=1&b=2",
     openingBalance: { amountPaise: 1234, side: "credit" },
   };
   await make(details);
@@ -181,12 +188,20 @@ async function writes(c: string): Promise<void> {
   await fails("altering a missing ledger is refused", "not_found", () =>
     client.alterLedger(c, `${P} Missing`, { name: `${P} Missing`, group: "Cash-in-Hand" }),
   );
+  const cleared = await client.alterLedger(c, special, {
+    name: special,
+    group: "Sundry Creditors",
+    email: "",
+  });
+  const after = await client.getLedger(c, special);
+  check("an empty contact field clears it", after?.ledger.email === undefined);
+  check("a contact field not sent is kept", after?.ledger.mobile === details.mobile);
   await noteLedger(`${P} Renamed`);
   const renamed = await client.alterLedger(
     c,
     special,
     { name: `${P} Renamed`, group: "Sundry Creditors" },
-    { expectedAlterId: read?.alterId },
+    { expectedAlterId: cleared.alterId },
   );
   check("rename keeps the ledger", renamed.masterId === read?.masterId);
   await client.deleteLedger(c, renamed.name, { expectedAlterId: renamed.alterId });

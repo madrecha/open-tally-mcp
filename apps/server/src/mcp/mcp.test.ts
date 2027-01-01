@@ -822,6 +822,48 @@ describe("saving", () => {
     expect(await fails("save_master", { action: "create", name: "A" })).toContain('"group"');
   });
 
+  test("ledger contact details: set, cleared when asked, and hidden", async () => {
+    const reply = await ok("save_master", {
+      action: "create",
+      name: "New Party",
+      group: "Sundry Debtors",
+      contact_name: "Asha",
+      mobile: "+91 90000 00002",
+      email: "a@example.com",
+    });
+    expect(reply).toContain("a@example.com");
+    expect(t.submitted[0]!.request).toMatchObject({
+      after: { contactName: "Asha", mobile: "+91 90000 00002", email: "a@example.com" },
+    });
+
+    const ledger = t.fake.addLedger("Held Party", "Sundry Debtors");
+    ledger.fields = { EMAIL: "<EMAIL>held@example.com</EMAIL>" };
+    try {
+      await ok("save_master", { action: "change", name: "Held Party", clear: ["email"] });
+      expect(t.submitted[1]!.request).toMatchObject({ after: { email: "" } });
+      expect(
+        await fails("save_master", { action: "change", name: "Held Party", clear: ["fax"] }),
+      ).toContain("Nothing would");
+      expect(
+        await fails("save_master", {
+          action: "change",
+          name: "Held Party",
+          email: "b@example.com",
+          clear: ["email"],
+        }),
+      ).toContain("not both");
+
+      t.settings.hideSensitive = true;
+      const found = await ok("find_master", { query: "Held Party" });
+      expect(found).toContain("e-mail: [hidden]");
+      expect(found).not.toContain("held@example.com");
+      // Saying that nothing would change would confirm a guess.
+      await ok("save_master", { action: "change", name: "Held Party", email: "held@example.com" });
+    } finally {
+      t.fake.ledgers.splice(t.fake.ledgers.indexOf(ledger), 1);
+    }
+  });
+
   test("delete, and each outcome is worded truthfully", async () => {
     const id = await rentId();
     expect(await ok("delete_entry", { id })).toStartWith(

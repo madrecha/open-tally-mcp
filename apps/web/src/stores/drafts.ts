@@ -343,7 +343,9 @@ export const useDraftsStore = defineStore("drafts", () => {
       }
       body = { target: "voucher", revision: edit.revision, after: result.input };
     } else {
-      const result = toLedgerInput(edit.form);
+      const draft = find(id);
+      const original = draft?.target === "ledger" ? (draft.after ?? undefined) : undefined;
+      const result = toLedgerInput(edit.form, original);
       if (!result.ok) {
         edit.errors = result.errors;
         return false;

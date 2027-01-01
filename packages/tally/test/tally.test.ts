@@ -312,6 +312,30 @@ describe("ledgers", () => {
     expect(await client.getLedger(C, "New")).toBeNull();
   });
 
+  test("contact details: kept when not sent, changed, and cleared by an empty value", async () => {
+    const contact = {
+      contactName: "A & <B>",
+      phone: "020 0000 0000",
+      mobile: "+91 90000 00002",
+      fax: "020 0000 0001",
+      email: "a@example.com",
+      emailCc: "b@example.com, c@example.com",
+      website: "https://example.com/?a=1&b=2",
+    };
+    const base = { name: "Contact Test", group: "Sundry Creditors" };
+    const read = async () => (await client.getLedger(C, base.name))?.ledger;
+
+    await client.createLedger(C, { ...base, ...contact });
+    expect(await read()).toMatchObject(contact);
+
+    await client.alterLedger(C, base.name, base);
+    expect(await read()).toMatchObject(contact);
+
+    await client.alterLedger(C, base.name, { ...base, mobile: "+91 90000 00003", email: "" });
+    expect(await read()).toMatchObject({ mobile: "+91 90000 00003", phone: contact.phone });
+    expect(await read()).not.toHaveProperty("email");
+  });
+
   test("keeps apart names that differ only by a space", async () => {
     fake.addLedger("Rent ", "Indirect Expenses");
     const made = fake.addVoucher({

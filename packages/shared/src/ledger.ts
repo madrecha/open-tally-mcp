@@ -30,6 +30,18 @@ export const OpeningBalanceSchema = z.strictObject({
 });
 export type OpeningBalance = z.infer<typeof OpeningBalanceSchema>;
 
+/** The fields of Tally's "Contact Details". Free text there; an empty value clears the field. */
+export const CONTACT_FIELDS = [
+  "contactName",
+  "phone",
+  "mobile",
+  "fax",
+  "email",
+  "emailCc",
+  "website",
+] as const;
+export type ContactField = (typeof CONTACT_FIELDS)[number];
+
 const commonShape = {
   name,
   group: name,
@@ -45,6 +57,13 @@ const commonShape = {
   registrationType: RegistrationTypeSchema.optional(),
   billWise: z.boolean().optional(),
   creditDays: z.int().min(0).max(3650).optional(),
+  contactName: text.optional(),
+  phone: text.optional(),
+  mobile: text.optional(),
+  fax: text.optional(),
+  email: text.optional(),
+  emailCc: text.optional(),
+  website: text.optional(),
 };
 
 export const LedgerSchema = z.strictObject({

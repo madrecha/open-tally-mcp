@@ -2,6 +2,13 @@
 
 Changes that matter to users are listed here.
 
+## 0.2.0
+
+Not released yet.
+
+- A ledger's contact details can be read, added, changed and removed: contact name, phone, mobile,
+  fax, e-mail, CC and website. With private details hidden, AI apps see all but the website as hidden.
+
 ## 0.1.0
 
 Beta 1, for invited testers. The installer is not signed, and there is no public download. It has been

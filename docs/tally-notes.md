@@ -168,6 +168,9 @@ removes what an interrupted run left.
 - **A list of dated records is replaced as a whole.** Sending one `LEDMAILINGDETAILS.LIST` with only a pincode removes
   every other dated record and the state of that one. Read all of them, change the one in force and send all back.
 - Deleting a ledger with entries answers "Cannot be deleted!".
+- Contact details are plain top-level tags, not a dated list: `LEDGERCONTACT`, `LEDGERPHONE`, `LEDGERMOBILE`,
+  `LEDGERFAX`, `EMAIL`, `EMAILCC`, `WEBSITE`. One not sent is kept, one sent empty is cleared, and a `+91` prefix is
+  neither added nor removed. `CONTACTDETAILS.LIST` is something else and stays empty.
 - The mailing name is separate from the ledger name. It is changed only when the ledger had none, or when it was the
   old name and the ledger is renamed.
 - Address, state, country, pincode (`LEDMAILINGDETAILS.LIST`), GSTIN and registration type (`LEDGSTREGDETAILS.LIST`),

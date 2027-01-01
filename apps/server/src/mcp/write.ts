@@ -16,6 +16,8 @@ import {
   type Voucher,
   type VoucherLine,
   type VoucherType,
+  CONTACT_FIELDS,
+  type ContactField,
 } from "@otm/shared";
 import type { GroupInfo, LedgerInfo } from "@otm/tally";
 
@@ -521,10 +523,53 @@ function ledgerSummary(call: Call, ledger: Ledger): string[] {
   if (ledger.openingBalance) out.push(`opening balance ${amount(ledger.openingBalance)}`);
   if (ledger.gstin !== undefined) out.push(`GSTIN ${shown.private(ledger.gstin)}`);
   if (ledger.address !== undefined) out.push(`address ${shown.private(ledger.address)}`);
+  for (const field of CONTACT_FIELDS) {
+    const value = ledger[field];
+    if (value === undefined) continue;
+    const label = CONTACT[field].label;
+    if (value === "") out.push(`${label} removed`);
+    else out.push(`${label} ${field === "website" ? shown.text(value) : shown.private(value)}`);
+  }
   return out;
 }
 
-const PRIVATE_FIELDS = ["address", "pincode", "gstin"];
+const CONTACT: Record<ContactField, { arg: string; label: string }> = {
+  contactName: { arg: "contact_name", label: "contact name" },
+  phone: { arg: "phone", label: "phone" },
+  mobile: { arg: "mobile", label: "mobile" },
+  fax: { arg: "fax", label: "fax" },
+  email: { arg: "email", label: "e-mail" },
+  emailCc: { arg: "email_cc", label: "CC e-mail" },
+  website: { arg: "website", label: "website" },
+};
+
+const PRIVATE_FIELDS = [
+  "address",
+  "pincode",
+  "gstin",
+  ...CONTACT_FIELDS.filter((field) => field !== "website"),
+];
+
+/** Contact details to set, and those named in "clear" to empty. */
+function contactChanges(args: Args): Partial<Record<ContactField, string>> {
+  const out: Partial<Record<ContactField, string>> = {};
+  for (const field of CONTACT_FIELDS) {
+    const value = written(args, CONTACT[field].arg);
+    if (value !== undefined) out[field] = value;
+  }
+  for (const item of args.list("clear") ?? []) {
+    const field = CONTACT_FIELDS.find((f) => CONTACT[f].arg === item);
+    if (!field) {
+      const names = CONTACT_FIELDS.map((f) => CONTACT[f].arg).join(", ");
+      throw new ToolError(`"clear" can only name: ${names}.`);
+    }
+    if (out[field] !== undefined) {
+      throw new ToolError(`Give "${CONTACT[field].arg}" or clear it, not both.`);
+    }
+    out[field] = "";
+  }
+  return out;
+}
 
 const saveMaster: Tool = {
   name: "save_master",
@@ -548,6 +593,18 @@ const saveMaster: Tool = {
     country: textField("Country."),
     pincode: textField("PIN code."),
     gstin: textField("15 character GSTIN."),
+    contact_name: textField("Contact person."),
+    phone: textField("Phone number."),
+    mobile: textField("Mobile number."),
+    fax: textField("Fax number."),
+    email: textField("E-mail address."),
+    email_cc: textField("E-mail addresses to copy."),
+    website: textField("Website."),
+    clear: {
+      type: "array",
+      items: { type: "string", enum: CONTACT_FIELDS.map((field) => CONTACT[field].arg) },
+      description: "Contact details to remove. Only when the user asks.",
+    },
     registration_type: choiceField(["regular", "composition", "unregistered", "consumer"]),
     bill_wise: { type: "boolean", description: "Track bill by bill." },
     credit_days: { type: "integer", description: "Days of credit." },
@@ -590,6 +647,7 @@ const saveMaster: Tool = {
         country: written(args, "country"),
         pincode: written(args, "pincode"),
         gstin: written(args, "gstin"),
+        ...contactChanges(args),
         registrationType,
         billWise,
         creditDays,
@@ -644,6 +702,10 @@ const saveMaster: Tool = {
       throw new ToolError(`${STOPPED} ${problems.join(" ")}`);
     }
     const after = parsed.data;
+    // Nothing to remove where nothing is held.
+    for (const field of CONTACT_FIELDS) {
+      if (after[field] === "" && base[field] === undefined) delete after[field];
+    }
     // With private details hidden, saying that a value is already there would confirm a guess.
     const guessable = call.shown.hide && PRIVATE_FIELDS.some((field) => field in changes);
     if (present !== undefined && !guessable && Bun.deepEquals(LedgerSchema.parse(base), after)) {

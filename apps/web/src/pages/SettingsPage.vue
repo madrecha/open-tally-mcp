@@ -115,7 +115,7 @@ async function saveAddress(): Promise<void> {
             @update:model-value="guard.apply({ hideSensitive: $event })"
           />
           <p class="choice__text">
-            PAN, GSTIN, bank, phone and address details are not shown to AI apps. Your AI app may
+            PAN, GSTIN, bank, contact and address details are not shown to AI apps. Your AI app may
             send what it reads to its own provider, so turn this on if those details should stay on
             this computer. Some GST questions may then not be answered.
           </p>

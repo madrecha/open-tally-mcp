@@ -23,6 +23,13 @@ const rows = computed(() => {
       "GST registration",
       ledger.registrationType ? REGISTRATION_LABELS[ledger.registrationType] : "",
     ],
+    ["contactName", "Contact name", ledger.contactName ?? ""],
+    ["phone", "Phone no.", ledger.phone ?? ""],
+    ["mobile", "Mobile no.", ledger.mobile ?? ""],
+    ["fax", "Fax no.", ledger.fax ?? ""],
+    ["email", "E-mail", ledger.email ?? ""],
+    ["emailCc", "CC to", ledger.emailCc ?? ""],
+    ["website", "Website", ledger.website ?? ""],
     ["billWise", "Bill-by-bill", yesNo(ledger.billWise)],
     ["creditDays", "Credit days", ledger.creditDays?.toString() ?? ""],
     [

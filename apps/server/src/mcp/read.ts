@@ -81,7 +81,9 @@ const tallyStatus: Tool = {
       }
     }
     if (settings.hideSensitive) {
-      out.push("Private details (PAN, GSTIN, bank account, phone, email, address) are hidden.");
+      out.push(
+        "Private details (PAN, GSTIN, bank account, contact name, phone, email, address) are hidden.",
+      );
     }
     return lines(...out, companies.length > 0 && DATA_NOTE);
   },
@@ -104,6 +106,13 @@ async function ledgerDetails(call: Call, company: string, ledger: LedgerInfo): P
     l.pincode !== undefined && `- pincode: ${shown.private(l.pincode)}`,
     l.gstin !== undefined && `- GSTIN: ${shown.private(l.gstin)}`,
     l.registrationType !== undefined && `- GST registration: ${l.registrationType}`,
+    l.contactName !== undefined && `- contact name: ${shown.private(l.contactName)}`,
+    l.phone !== undefined && `- phone: ${shown.private(l.phone)}`,
+    l.mobile !== undefined && `- mobile: ${shown.private(l.mobile)}`,
+    l.fax !== undefined && `- fax: ${shown.private(l.fax)}`,
+    l.email !== undefined && `- e-mail: ${shown.private(l.email)}`,
+    l.emailCc !== undefined && `- CC e-mail: ${shown.private(l.emailCc)}`,
+    l.website !== undefined && `- website: ${shown.text(l.website)}`,
     l.billWise !== undefined && `- bill by bill: ${l.billWise ? "yes" : "no"}`,
     l.creditDays !== undefined && `- credit days: ${l.creditDays}`,
     found.unsupported.length > 0 &&
