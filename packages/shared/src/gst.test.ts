@@ -77,6 +77,13 @@ describe("GST check", () => {
     expect(check(mixed)).toBe("");
   });
 
+  test("what makes Tally mark an entry GST-uncertain is said", () => {
+    expect(check(sale([["Widget", "100"]], { CGST: "5", SGST: "5" }))).toContain("GST-uncertain");
+    const right = sale([["Widget", "100"]], inState);
+    expect(check({ ...right, voucherNumber: "1234567890123456" })).toBe("");
+    expect(check({ ...right, voucherNumber: "12345678901234567" })).toContain("16 characters");
+  });
+
   test("the GST rate of the sales ledger wins over that of the item", () => {
     const soap: [string, string][] = [["Soap", "100"]];
     expect(check(sale(soap, { CGST: "2.50", SGST: "2.50" }))).toBe("");

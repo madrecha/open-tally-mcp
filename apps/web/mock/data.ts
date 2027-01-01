@@ -344,7 +344,9 @@ export function demoInvoiceDrafts(): Draft[] {
     waiting("d9", saleAfter, { operation: "alter", targetId: "guid-41", before: sale }),
     waiting("d10", purchase, {
       validationMessages: [
-        warning("The GST entered is ₹1,500.00, but the rates in Tally give ₹1,800.00."),
+        warning(
+          "The GST entered is ₹1,500.00, but the rates in Tally give ₹1,800.00. Tally may then mark this entry GST-uncertain and leave it out of GST returns.",
+        ),
       ],
     }),
     waiting("d11", goodsPurchase),

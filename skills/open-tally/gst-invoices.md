@@ -95,6 +95,7 @@ A warning does not stop the entry. Tell the user each one before they approve.
   out of returns. The user should set it in Tally first; correcting it later does not clear the
   entry.
 - Voucher number already used: use another, or leave `voucher_number` out.
+- Voucher number over 16 characters on a sale or credit note: GST allows 16. Use a shorter one.
 
 Not possible here: e-invoice, e-way bill, reverse charge, export, SEZ, compound units, batches,
 godowns. Say so.

@@ -1,7 +1,8 @@
 /**
  * Checks the GST amounts of an invoice against what Tally holds about its ledgers and items. The
  * amounts are given by the AI or the user: by the owner's decision this only warns, never refuses
- * and never fills in. It is needed because Tally accepts wrong tax, even IGST within a state. Where
+ * and never fills in. It is needed because Tally accepts wrong tax, even IGST within a state, and
+ * marks an entry with wrong amounts GST-uncertain without saying so. Where
  * something is unknown it says that it could not check; no warning never means more than that.
  * Cess is not checked, and reverse charge and exports are not handled.
  */
@@ -43,6 +44,10 @@ export interface GstFacts {
 const TAX_TOLERANCE: Paise = 100;
 /** A line this small with no GST details is taken to be the round-off. */
 const ROUND_OFF: Paise = 100;
+/** The longest invoice number GST allows. */
+const MAX_NUMBER = 16;
+/** Seen in Tally when the tax does not match the taxable value. */
+const UNCERTAIN = "Tally may then mark this entry GST-uncertain and leave it out of GST returns.";
 
 const loose = (name: string): string => name.trim().toLowerCase();
 
@@ -113,6 +118,16 @@ export function checkGst(voucher: Voucher, facts: GstFacts): ValidationMessage[]
   }
 
   const messages: ValidationMessage[] = [];
+  // Tally marks only these uncertain: on a purchase the number is our own, not the supplier's.
+  const numbered = type === "sales" || type === "credit_note";
+  if (numbered && (voucher.voucherNumber?.length ?? 0) > MAX_NUMBER) {
+    messages.push(
+      warning(
+        `The voucher number has more than ${MAX_NUMBER} characters, the most GST allows. ${UNCERTAIN}`,
+        "voucherNumber",
+      ),
+    );
+  }
   const central = tax.cgst !== 0 || tax.sgst !== 0;
   const total = tax.cgst + tax.sgst + tax.igst;
 
@@ -181,7 +196,7 @@ export function checkGst(voucher: Voucher, facts: GstFacts): ValidationMessage[]
   if (total === 0 && expected !== 0) {
     messages.push(
       warning(
-        `No GST is entered, although about ${rupees(expected)} is due at the rates in Tally.`,
+        `No GST is entered, although about ${rupees(expected)} is due at the rates in Tally. ${UNCERTAIN}`,
         "lines",
       ),
     );
@@ -195,7 +210,7 @@ export function checkGst(voucher: Voucher, facts: GstFacts): ValidationMessage[]
   } else if (Math.abs(total - expected) > TAX_TOLERANCE) {
     messages.push(
       warning(
-        `The GST entered is ${rupees(total)}, but the rates in Tally give ${rupees(expected)}.`,
+        `The GST entered is ${rupees(total)}, but the rates in Tally give ${rupees(expected)}. ${UNCERTAIN}`,
         "lines",
       ),
     );
