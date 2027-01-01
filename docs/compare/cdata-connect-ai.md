@@ -82,6 +82,31 @@ Connect AI is built for general enterprise AI tools and large cloud models. It e
 - **Where Open Tally MCP is better:** data stays on the PC with no vendor cloud or relay; the program talks only to Tally and GitHub. There is a real accountant approval workflow (draft, before/after, approve/edit/reject, PIN, re-check just before posting, duplicate check, read-back, change log) instead of permissions-only writes. The 12 tools are named for accounting questions, totals are calculated by the server, and descriptions/skills are written for small/local models. It is free/AGPL and installs as one Windows EXE beside Tally.
 - **Where CData is ahead / what we can learn:** mature enterprise governance (per-user identity passthrough, field-level policies, query logs to SIEM, rapid revocation), cross-source queries and semantic definitions approved by data owners. Open Tally MCP could learn from its clear query-level logging, redaction policy model (Open Tally MCP already has an option to hide PAN/GSTIN/bank/phone/email/address) and structured "company knowledge" approvals for future multi-user versions. CData also gives live access without building a sync pipeline and has a published enterprise support/compliance story.
 
+## Bottom line
+
+CData Connect AI is a serious enterprise gateway with real governance and live Tally access, but it is a hosted, SQL-style platform sold to IT teams—not an accountant's local approval workflow. If the books must stay on the office PC and a person must approve every entry before it reaches Tally, Open Tally MCP is the safer default; choose CData when cross-system access, enterprise identity and SIEM-grade query logging matter more than local privacy.
+
+## What is verified, claimed or not published
+
+| Item | Status |
+|---|---|
+| Live Tally reads, plan prices ($99/$79 Standard, $199/$159 Growth), 14-day trial, 100M-record fair use | Verified on CData's Tally and pricing pages, 1 Jan 2027 |
+| RBAC, field-level policies, query logging to SIEM, kill switches | Verified as features on CData's Tally/pricing pages |
+| "No standing copy", "nothing replicated or persisted", metadata-only audit logs | Vendor claim on CData's pricing FAQ; not independently tested |
+| SOC 2 Type II, ISO/IEC 27001:2022, HIPAA-ready | Vendor claim on pricing page; reports not reviewed |
+| Exact Tally write operations, validation, duplicate checks or read-back | Not published; verify on a trial copy before any live write |
+| Tally-specific tool count and names beyond SQL-style tools | Not published; generic SQL/metadata tools documented |
+| On-premise reverse tunnel for Tally specifically | CData says on-prem systems can use an outbound reverse tunnel; Tally-specific setup steps are not detailed on the Tally page |
+
+## Before trusting it with real books
+
+- Start the 14-day trial on a copy of the company, not live books, and test question accuracy against Tally totals.
+- Ask CData in writing which Tally voucher types can be written, what validation runs (debit = credit, GST, duplicate check, read-back) and whether an approver's identity appears in the audit trail.
+- Set read-only permissions/policies first; verify whether a shared service credential or per-user passthrough is used, and whether Tally itself enforces user-level restrictions.
+- Confirm how Tally is reached (outbound tunnel/agent) and never expose port 9000 directly to the internet.
+- Ask for data-residency, subprocessor, log-retention and deletion details, plus the AI provider's data-use terms.
+- Model total cost with add-on users/sources, record limits and Growth/Premium source tiers before committing.
+
 ## Sources
 
 - [CData Connect AI — Tally](https://www.cdata.com/ai/connect/tally) and [Tally MCP docs](https://www.cdata.com/drivers/tally/docs/mcp) (same page content, checked 1 Jan 2027)

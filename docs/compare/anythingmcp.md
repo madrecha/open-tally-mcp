@@ -87,6 +87,30 @@ AnythingMCP is a general MCP gateway, aimed at Claude, ChatGPT, Copilot, Cursor,
 - **Where Open Tally MCP is better:** it is accountant-specific and local: reads Tally directly, no Docker/Postgres gateway, no vendor cloud, no LAN/tunnel exposure needed. It can prepare and post entries through a real approval workflow (draft, before/after, approve/edit/reject, PIN, duplicate check, read-back, change log), and has 12 curated tools with fuzzy master search, server-calculated totals, short paginated results, explicit debit/credit, period phrases and skill prompts for small/local models. It installs as one Windows EXE and includes a web page for approvals and logs.
 - **Where AnythingMCP is ahead / what we can learn:** it is genuinely open source under AGPL-3.0 with a self-host path, has strong gateway-wide RBAC/per-tool permissions/audit logs, and covers hundreds of systems in one place. Its Tally connector's read coverage (e.g. group outstandings, day book by type, stock item opening/closing values) is broader in some report directions than Open Tally MCP's current 12 tools. Open Tally MCP could learn from its per-tool permission model and audit log queryability for future multi-user/roles work, and from its explicit "Tally must be open/loaded" setup honesty. AnythingMCP could learn from Open Tally MCP's accounting UX, approval queue and local single-EXE install.
 
+## Bottom line
+
+AnythingMCP is the strongest open-source, self-hostable gateway option in this comparison, with sensible Tally read-only defaults and real governance. But its Tally connector cannot prepare or post entries, expects exact names/dates, and needs Docker/Postgres and care around Tally's passwordless port. It suits technical teams that want one gateway across many apps; Open Tally MCP remains the simpler, local, approval-first choice for accountants working in TallyPrime.
+
+## What is verified, claimed or not published
+
+| Item | Status |
+|---|---|
+| 17 read-only Tally tools, `TALLY_URL`, exact company/ledger names, YYYYMMDD dates, Tally must be open/loaded | Verified on marketplace page and GitHub connector docs |
+| Community free up to 3 active users, AGPL-3.0, unlimited connectors, Cloud €19/€49 plans, 7-day trial | Verified on pricing/community pages, 1 Jan 2027 |
+| Cloud cannot reach private LAN addresses; needs self-host on same network or secure tunnel/VPN; Tally port has no password | Verified on TallyPrime connector page |
+| Encrypted credentials, full audit log, RBAC, per-tool permissions, data never reaches vendor servers (self-host) | Vendor documentation/repo; not independently tested |
+| 696 connectors | README figure; other vendor pages say 732, 995 or 1,023 adapters. Treat as changing |
+| Hosted Cloud retention/subprocessors/security certifications | Not reviewed beyond DPA/EU-hosting claims; ask for details |
+| Local-model support with Tally | Not documented or tested |
+
+## Before choosing self-host or Cloud
+
+- **Tally on an office LAN:** plan for self-hosted AnythingMCP on the same network (allow the Tally host in `SSRF_ALLOWED_HOSTS`) or a properly secured VPN/tunnel. Do not open port 9000 to the internet.
+- **Self-host:** you own Docker, Postgres, backups, TLS, updates and user accounts. Schedule updates and test restores; audit log lives in your database, so set retention/access rules.
+- **Cloud:** EU-hosted with DPA on paid plans and 7-day trial. Check connector/MCP-server/user limits (Starter 5/3/1, Team 15/10/3) and remember Cloud still cannot reach a LAN Tally without a tunnel/self-host.
+- **Local-model end-to-end:** possible in principle with self-hosted gateway + local MCP client/model, but not documented. Verify before promising it to a client; a cloud AI app will still receive returned data.
+- **Before real books:** load only the company you need; test reports on one month first because long ranges can be slow and large; confirm exact names and date formats; check which update/version and connector count you actually installed.
+
 ## Sources
 
 - [AnythingMCP — TallyPrime connector](https://anythingmcp.com/marketplace/tallyprime) (17 tools, read-only, setup, `TALLY_URL`, network warning, Tally port has no password)

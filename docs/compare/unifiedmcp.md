@@ -84,6 +84,31 @@ UnifiedMCP is built for general cloud AI assistants (ChatGPT, Claude, Gemini) an
 - **Where Open Tally MCP is better:** it runs beside Tally on the PC, with no vendor cloud and no need to expose Tally to the internet—so no public HTTPS endpoint, firewall exception or cloud gateway. Its approval workflow (draft, before/after, approve/edit/reject, PIN, re-check, duplicate check, read-back, log) protects writes instead of exposing create/update/remove directly. It provides 12 deliberately chosen accountant tools, fuzzy master search, server-calculated totals, short paginated results, explicit debit/credit, period phrases and skill files for small/local models. It is free/AGPL and installs as one Windows EXE.
 - **Where UnifiedMCP is ahead / what we can learn:** the free tier and huge connector catalogue are convenient for teams that already use many SaaS apps; tool allow-lists, read-only connection choice, sensitive-field removal and access policies are useful governance patterns. Its coverage of writes across invoices, bills, sales orders, purchase orders, credit notes, items and locations is broader than Open Tally MCP Beta 1 (which is limited to journals, payments, receipts, contras, ledgers and not yet GST sales/purchase or stock items). Open Tally MCP could learn from its per-connection tool filtering/DLP controls and from its honest setup guide warning about Tally's passwordless port. UnifiedMCP could learn from Open Tally MCP's approval queue, local install and small-model tool design.
 
+## Bottom line
+
+UnifiedMCP is a broad, cheap-to-try hosted gateway whose TallyPrime connector has surprising write breadth (81 tools), but it asks you to expose passwordless Tally over the public internet and offers no draft/approval workflow. It is convenient for teams already using many SaaS tools; for local privacy, accountant safety and small-model accuracy, Open Tally MCP is deliberately the opposite trade-off.
+
+## What is verified, claimed or unclear
+
+| Item | Status |
+|---|---|
+| Pricing (Free 300 calls/day, Starter $250/month, Pro $2,500/month, Enterprise custom), 3,019+ connectors, PAYG rates | Verified on pricing page, 1 Jan 2027 |
+| TallyPrime connector beta with 81 read/write tools | Verified on TallyPrime integration page |
+| `/integrations/tally` is Tally.so forms (11 standard + 34 optional tools), not TallyPrime accounting | Verified on the integration page titles/content |
+| TallyPrime needs public HTTPS endpoint, reverse proxy, firewall allow `44.199.69.244`, separate Tally user; Tally port has no password | Verified in UnifiedMCP's own setup blog |
+| SOC 2 Type II and "never stores your data"; logs record method/status/timing, not returned data | Vendor claims in FAQ/privacy policy; audit report not reviewed |
+| Exact accounting behaviour (voucher numbering, GST treatment, validation, duplicate prevention, audit trail) for the 81 TallyPrime write tools | Not documented; verify on a trial company |
+| Hosting region, retention, subprocessors, breach notification, AI-provider training terms | Not all published on pages checked; ask sales/support for DPA and details |
+
+## Before exposing TallyPrime
+
+- Do **not** port-forward Tally's port 9000 directly. Use a reverse proxy with a valid public certificate, allow only UnifiedMCP's stated IP(s), and monitor access logs.
+- Give the connection a separate TallyPrime user with only the access it needs, and remove it when done. Keep only the intended company open.
+- Choose **Read-only** at the OAuth approval screen if you only need reading; hide names/contact details unless needed; remove write tools if your client lets you restrict them.
+- Remember Tally serves requests one at a time; broad AI queries/reports can slow staff working in Tally. Test report sizes and avoid whole-year scans.
+- Trial on a copy first: create, update and remove a test entry and check numbering, GST fields, duplicates and whether a retry duplicates a voucher.
+- Check client requirements: ChatGPT needs Business/Enterprise/Education with developer mode for TallyPrime; Claude uses a custom connector. Confirm that disconnecting revokes tokens and what account/connection data remains.
+
 ## Sources
 
 - [UnifiedMCP — Tally (Tally.so forms)](https://unifiedmcp.com/integrations/tally) (11 standard + 34 optional tools, read/write forms/employees/groups; checked 1 Jan 2027)

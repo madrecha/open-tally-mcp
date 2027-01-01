@@ -83,6 +83,30 @@ Growth Intelligence is built for business owners and finance heads using hosted 
 - **Where Open Tally MCP is better:** books stay on the PC with no vendor cloud or copy; reads are live from Tally, not a dated snapshot; the AI can actually prepare and post entries through a controlled approval workflow with before/after, PIN, duplicate check, read-back and log. It is free/AGPL, installs as one Windows EXE, has a deliberate 12-tool small/local-model design, fuzzy master search, server-calculated totals and skills, and can run end-to-end locally with a local model. It is built for accountants doing books, not just owner dashboards.
 - **Where GI is ahead / what we can learn:** it packages business outcomes owners pay for—receivables ageing, cash runway, inventory dead-stock analysis, cost/margin views, product/customer 360, evidence room, WhatsApp/email follow-up drafts with batch approval—and is explicit about data freshness and coverage ("check last sync"; "a sent reminder is not money collected"). Its read-only MCP token design (scope to granted companies, expiry, revocation, logging, drafts never post) is a good model for any future hosted/remote mode. Open Tally MCP could learn from: freshness/coverage reporting, an evidence/trace view for answers, human-approved follow-up actions (outside Tally posting), and scoped expiring tokens if it ever adds remote access. GI could learn from Open Tally MCP's local-only privacy, live Tally reads, accountant approval queue and small-model UX.
 
+## Bottom line
+
+Growth Intelligence is a genuinely useful owner-dashboard and collections layer with careful read-only/freshness messaging and well-designed read-only MCP tokens. It is not an entry tool and it keeps a dated copy of the books in Bizgenix's cloud with privacy details still to be agreed. If you need local privacy and actual voucher preparation/approval, Open Tally MCP fits better; GI is complementary if the owner wants receivables, cash runway and follow-up workflow.
+
+## What is verified, claimed or not published
+
+| Item | Status |
+|---|---|
+| Read-only Tally sync, dated snapshot in Bizgenix AI Executive Cloud, MCP read-only for Claude/ChatGPT scoped/expiring/revocable/logged, drafts never post | Verified on GI product/guide pages, 1 Jan 2027 |
+| Prices: GI Plus ₹2,499/month, GI Growth ₹3,499/month or ₹33,590/year, GI Command ₹4,999/month (before GST) | Verified on gi.bizgenix.ai, 1 Jan 2027 |
+| Plan features (users/workspaces, WhatsApp/email automation, Cash/Cost/Inventory commands) | Verified on GI pricing/features, subject to plan and release |
+| Hosting location, encryption at rest/in transit, retention/deletion, subprocessors, AI-provider data use, security certifications | Not published on pages checked; GI itself says "discuss data hosting & privacy" during setup |
+| MCP tool count/list and which plans or assistants include MCP | Not published; confirm in demo for your plan/assistant |
+| GST/TDS/bank reconciliation/OCR support | Not described; treat as unavailable until shown in demo |
+
+## Before connecting your books
+
+- Ask for a written data-handling note: where the cloud snapshot is stored, encryption, retention and deletion on exit, subprocessors, whether any AI provider uses data for training, and breach notice.
+- Agree the company/period scope and read-only permissions first; check the last successful sync and coverage before relying on any number.
+- Reconcile a few dashboard balances to Tally for the same period, and test what happens when Tally is off or sync fails.
+- Review WhatsApp/email approval rules and templates before enabling automation; confirm who can approve batches and how logs prove consent and delivery.
+- Check plan limits (workspaces, users, channels) and MCP availability for your assistant; do not assume GST filing, TDS, bank reconciliation or document capture.
+- Pilot with a copy or limited company and client consent; because a dated copy leaves the PC to the vendor cloud, compare this with your confidentiality/DPDP obligations.
+
 ## Sources
 
 - [Bizgenix Growth Intelligence product page](https://bizgenix.ai/products/growth-intelligence) (read-only connector, dated snapshot, cloud architecture, privacy discussion, MCP FAQ)

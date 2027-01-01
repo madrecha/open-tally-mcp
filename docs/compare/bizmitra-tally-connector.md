@@ -83,6 +83,31 @@ Bizmitra is a developer integration, not an AI client product, so model focus is
 - **Where Open Tally MCP is better:** fully local Windows app beside Tally with no vendor cloud, no REST relay, no outbound sync of books and no need to expose Tally. It is complete for accountants out of the box (12 tools, skills, approval drafts with before/after, PIN, duplicate check, re-check, read-back, log) rather than an API plus a developer example. It is free/AGPL, not priced per company/month, and handles multiple companies with per-company modes. It covers GST? Not yet (Beta 1); Bizmitra only gives GST report views on Advanced, so both have gaps there.
 - **Where Bizmitra is ahead / what we can learn:** its two-way sync covers more voucher types than Open Tally MCP Beta 1, including GST-relevant sales, purchase, credit/debit notes, sales orders and (soon) purchase orders, and it exposes masters push/pull and stock summary. Its MCP guide's write-safety practices are excellent and worth learning from: health-gate before writes, server-owned idempotency `transaction_id`, explicit human confirmation, verify after write, serialise requests because Tally is single-threaded, return `freshness.data_as_of`, drop GUIDs, and never let the agent choose `company_id`. Open Tally MCP already does many of these (re-check, read-back, duplicate check, server totals, local); it could add explicit freshness timestamps, a health/status explanation tool (it has `tally_status`) and stronger per-company server-side scoping for future remote use. Bizmitra could learn from Open Tally MCP's built-in approval queue, PIN and local-only privacy.
 
+## Bottom line
+
+Bizmitra is a well-documented Tally sync API for software developers, with honest capability pricing and one of the best MCP security/write-safety guides found. It is not an accountant-facing product: books sync through Bizmitra's cloud, approval and hosting are the developer's job, and GST/TDS are report views on the top plan. Open Tally MCP is the complete local alternative for accountants; Bizmitra is worth studying for its write-safety and developer guidance.
+
+## What is verified, claimed or not documented
+
+| Item | Status |
+|---|---|
+| Plan prices (₹1,000/₹2,500/₹3,500 per active company/month), quarterly billing, white-label ₹25,000/application/year, free sandbox, upcoming labels | Verified on pricing page, 1 Jan 2027 |
+| Starter includes two-way masters/vouchers incl. sales, purchase, credit/debit note, receipt, payment, contra, journal; Reports/Advanced gating | Verified on capability matrix |
+| Connector App makes outbound HTTPS only; Tally does not need a public endpoint; REST API `/api/v1` | Verified in developer docs |
+| MCP example (5 read tools + gated invoice write, env flags, scoping rules, write-safety guidance) | Verified in docs; it is an example, not a managed product |
+| Data storage, retention, encryption, certifications, subprocessors for the Bizmitra cloud | Not published on pages checked; review contract/security docs |
+| Alter/delete voucher support and any approval/audit workflow in the API | Not documented on pricing/examples; verify in API reference before promising |
+| Validation rules Tally applies on push (GST, duplicates, numbering, read-back) | Not described; Tally has no undo—test on a copy |
+
+## What a developer must build and check
+
+- Write the MCP server, host it securely (or run stdio locally), add authentication/authorisation, scope one company per instance, and never let `company_id` come from the AI/model.
+- Build a human confirmation step and before/after display before calling write tools; add server-owned idempotency (`transaction_id`), health checks, master name resolution, read-back/verification and retry handling.
+- Keep reads first and writes off until proven; serialise requests to Tally, restrict date ranges and pagination, and cache slow-changing masters.
+- Add `freshness.data_as_of` to report answers and test against Tally totals; distinguish "Connector offline" from "zero data".
+- Pick the right plan: Reports (₹2,500) for financial statements/stock, Advanced (₹3,500) for GST/TDS report views; remember ledger statements/receivables reports/payroll/cost centres are marked upcoming.
+- Get customer consent and a data-processing agreement covering Bizmitra cloud, your own server and any AI provider; document retention/deletion.
+
 ## Sources
 
 - [Bizmitra Tally Connector pricing](https://bizmitra.io/in/tally-connector/pricing) (plans, capabilities, upcoming features, billing, white label, FAQ)
