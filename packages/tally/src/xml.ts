@@ -132,3 +132,35 @@ export function descendants(node: XmlNode, name: string, out: XmlNode[] = []): X
   }
   return out;
 }
+
+const TAG = /<(\/?)([^\s/<>!?]+)[^<>]*?(\/?)>/g;
+
+/**
+ * The elements directly inside `element`, which is one whole element, as written. Needed to send
+ * parts back to Tally unchanged: parsing loses control references such as `&#4;`, which are part
+ * of some values.
+ */
+export function rawChildren(element: string): { name: string; xml: string }[] {
+  const out: { name: string; xml: string }[] = [];
+  let depth = 0;
+  let start = 0;
+  for (const match of element.matchAll(TAG)) {
+    const [whole, closing, name = "", selfClosing] = match;
+    if (closing) {
+      depth--;
+      if (depth === 1) out.push({ name, xml: element.slice(start, match.index + whole.length) });
+    } else if (selfClosing) {
+      if (depth === 1) out.push({ name, xml: whole });
+    } else {
+      if (depth === 1) start = match.index;
+      depth++;
+    }
+  }
+  return out;
+}
+
+/** Every element called `name`, as written. Only for names that are not nested in themselves. */
+export function rawElements(xml: string, name: string): string[] {
+  const tag = name.replaceAll(".", "\\.");
+  return xml.match(new RegExp(`<${tag}(?:\\s[^<>]*[^<>/])?>[\\s\\S]*?</${tag}>`, "g")) ?? [];
+}

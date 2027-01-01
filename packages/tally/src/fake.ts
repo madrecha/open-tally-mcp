@@ -4,7 +4,17 @@
  */
 import { dueDate } from "./parse.ts";
 import { compactDate, isoDate, signedPaise } from "./values.ts";
-import { child, childText, children, escapeXml, parseXml, type XmlNode } from "./xml.ts";
+import {
+  child,
+  childText,
+  children,
+  decodeXml,
+  escapeXml,
+  parseXml,
+  rawChildren,
+  rawElements,
+  type XmlNode,
+} from "./xml.ts";
 
 export interface FakeLine {
   ledger: string;
@@ -30,6 +40,47 @@ export interface FakeVoucher {
   lines: FakeLine[];
   /** Raw XML for fields the package does not write, such as stock lines. */
   extra?: string;
+  /** Set for an invoice. `lines` then holds every posting, as Tally's AllLedgerEntries do. */
+  invoice?: FakeInvoice;
+}
+
+export interface FakeInvoice {
+  /** `LEDGERENTRIES.LIST` elements as XML. */
+  ledgers: string[];
+  /** `ALLINVENTORYENTRIES.LIST` elements as XML. */
+  items: string[];
+  /** Other header elements as XML, by name. Tally keeps those an alter leaves out. */
+  header: Record<string, string>;
+  /** Tally stores this with the voucher: correcting a master later does not clear it. */
+  uncertain: boolean;
+}
+
+export interface FakeStockItem {
+  masterId: number;
+  alterId: number;
+  name: string;
+  aliases: string[];
+  /** Elements by name, as XML, such as PARENT, BASEUNITS and GSTDETAILS.LIST. */
+  fields: Record<string, string>;
+}
+
+export interface FakeUnit {
+  name: string;
+  decimalPlaces: number;
+  uqc: string;
+  compound?: boolean;
+}
+
+export interface FakeGstSettings {
+  on: boolean;
+  inventory: boolean;
+  integrated: boolean;
+  batches: boolean;
+  godowns: boolean;
+  billWise: boolean;
+  state: string;
+  gstin: string;
+  registrationType: string;
 }
 
 export interface FakeLedger {
@@ -73,6 +124,8 @@ const GROUPS: [name: string, parent: string, revenue: boolean, debit: boolean][]
   ["Sales Accounts", "", true, false],
   ["Indirect Expenses", "", true, true],
   ["Indirect Incomes", "", true, false],
+  ["Purchase Accounts", "", true, true],
+  ["Duties & Taxes", "Current Liabilities", false, false],
 ];
 
 const VOUCHER_TYPES: [name: string, parent: string, numbering: string][] = [
@@ -82,6 +135,9 @@ const VOUCHER_TYPES: [name: string, parent: string, numbering: string][] = [
   ["Payment", "Payment", "Automatic"],
   ["Receipt", "Receipt", "Automatic"],
   ["Sales", "Sales", "Manual"],
+  ["Purchase", "Purchase", "Manual"],
+  ["Credit Note", "Credit Note", "Manual"],
+  ["Debit Note", "Debit Note", "Manual"],
 ];
 
 const DEMO_LEDGERS: [name: string, group: string, opening: number][] = [
@@ -110,6 +166,62 @@ function render(node: XmlNode): string {
   return `<${node.name}>${inner}</${node.name}>`;
 }
 
+/** How Tally writes "no value"; the control reference is part of the text. */
+const NOT_APPLICABLE = "&#4; Not Applicable";
+
+/** A GST record as Tally holds it, CGST and SGST being half the rate each. */
+export function fakeGstDetails(
+  rate: number,
+  options: { from?: string; taxability?: string; cess?: boolean } = {},
+): string {
+  const { from = "20250401", taxability = "Taxable", cess = true } = options;
+  const row = (head: string, value: number): string =>
+    `<RATEDETAILS.LIST>${el("GSTRATEDUTYHEAD", head)}` +
+    "<GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE>" +
+    `<GSTRATE> ${value}</GSTRATE></RATEDETAILS.LIST>`;
+  return (
+    `<GSTDETAILS.LIST>${el("APPLICABLEFROM", from)}${el("TAXABILITY", taxability)}` +
+    "<SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS><STATEWISEDETAILS.LIST>" +
+    `<STATENAME>&#4; Any</STATENAME>${row("CGST", rate / 2)}${row("SGST/UTGST", rate / 2)}` +
+    row("IGST", rate) +
+    (cess
+      ? "<RATEDETAILS.LIST><GSTRATEDUTYHEAD>Cess</GSTRATEDUTYHEAD>" +
+        `<GSTRATEVALUATIONTYPE>${NOT_APPLICABLE}</GSTRATEVALUATIONTYPE></RATEDETAILS.LIST>`
+      : "") +
+    "</STATEWISEDETAILS.LIST></GSTDETAILS.LIST>"
+  );
+}
+
+export function fakeHsnDetails(code: string, from = "20250401", description = ""): string {
+  return (
+    `<HSNDETAILS.LIST>${el("APPLICABLEFROM", from)}${el("HSNCODE", code)}` +
+    `${description ? el("HSN", description) : ""}` +
+    "<SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>"
+  );
+}
+
+const hasCess = (gstDetails: string): boolean =>
+  rawElements(gstDetails, "RATEDETAILS.LIST").some((row) => {
+    if (!/<GSTRATEDUTYHEAD>Cess</.test(row)) return false;
+    const type = /<GSTRATEVALUATIONTYPE>([^<]*)</.exec(row)?.[1]?.trim() ?? "";
+    // The words without the control reference are not accepted.
+    return type !== "" && type !== "Not Applicable";
+  });
+
+const textOf = (xml: string, name: string): string => {
+  const found = new RegExp(`<${name.replaceAll(".", "\\.")}(?: [^<>]*)?>([^<]*)<`).exec(xml)?.[1];
+  return found === undefined ? "" : decodeXml(found.replace(/^&#4; /, ""));
+};
+
+const without = (xml: string, name: string): string => {
+  let out = xml;
+  for (const found of rawElements(xml, name)) out = out.replace(found, "");
+  return out;
+};
+
+const inner = (element: string): string =>
+  element.slice(element.indexOf(">") + 1, element.lastIndexOf("</"));
+
 interface Range {
   from: string;
   to: string;
@@ -125,7 +237,23 @@ export class FakeTally {
   /** Failed imports, which Tally keeps apart from the books. */
   exceptions: { remoteId: string; name: string }[] = [];
   faults: Fault[] = [];
-  /** Closing stock; `value` in paise. */
+  gst: FakeGstSettings = {
+    on: true,
+    inventory: true,
+    integrated: false,
+    batches: false,
+    godowns: false,
+    billWise: true,
+    state: "Karnataka",
+    gstin: "29AAAPA1234A1Z5",
+    registrationType: "Regular",
+  };
+  stockItems: FakeStockItem[] = [];
+  stockGroups: { masterId: number; name: string; parent: string }[] = [];
+  units: FakeUnit[] = [];
+  /** Identifiers of deleted vouchers, which Tally remembers. */
+  #deleted = new Set<string>();
+  /** Closing stock of the Stock Summary report, set directly; `value` in paise. */
   stock: { name: string; quantity: string; rate: string; value: number }[] = [];
   requests: string[] = [];
   #masterId = 100;
@@ -147,6 +275,99 @@ export class FakeTally {
     };
     this.ledgers.push(ledger);
     return ledger;
+  }
+
+  addStockGroup(name: string, parent = ""): void {
+    this.stockGroups.push({ masterId: ++this.#masterId, name, parent });
+  }
+
+  addUnit(name: string, options: Partial<Omit<FakeUnit, "name">> = {}): FakeUnit {
+    const unit = { name, decimalPlaces: 2, uqc: "NOS-NUMBERS", ...options };
+    this.units.push(unit);
+    return unit;
+  }
+
+  /** `fields` are XML elements by name; see `fakeGstDetails`. */
+  addStockItem(name: string, fields: Record<string, string> = {}): FakeStockItem {
+    const item = {
+      masterId: ++this.#masterId,
+      alterId: ++this.#alterId,
+      name,
+      aliases: [],
+      fields,
+    };
+    this.stockItems.push(item);
+    return item;
+  }
+
+  /**
+   * Made-up GST masters for invoice tests, not there by default. Units "Nos" and "Kg", stock group
+   * "Electronics", items "Widget" (18%, opening 10 at 100.00) and "Gadget" (5%), ledgers
+   * "Sales", "Purchase" (no GST details), "Consulting Income" and "Repair Charges" (18%),
+   * "CGST", "SGST", "IGST", "Round Off", customers "Local Buyer" (Karnataka) and "Far Buyer"
+   * (Maharashtra), suppliers "Local Seller" and "Far Seller".
+   */
+  addGstDemo(): void {
+    this.addUnit("Nos");
+    this.addUnit("Kg", { uqc: "KGS-KILOGRAMS", decimalPlaces: 3 });
+    this.addStockGroup("Electronics");
+    const item = (name: string, rate: number, hsn: string, extra: Record<string, string>) =>
+      this.addStockItem(name, {
+        PARENT: el("PARENT", "Electronics"),
+        BASEUNITS: el("BASEUNITS", "Nos"),
+        GSTAPPLICABLE: "<GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE>",
+        GSTTYPEOFSUPPLY: el("GSTTYPEOFSUPPLY", "Goods"),
+        "GSTDETAILS.LIST": fakeGstDetails(rate),
+        "HSNDETAILS.LIST": fakeHsnDetails(hsn),
+        ...extra,
+      });
+    item("Widget", 18, "847130", {
+      OPENINGBALANCE: el("OPENINGBALANCE", " 10 Nos"),
+      OPENINGRATE: el("OPENINGRATE", "100.00/Nos"),
+      OPENINGVALUE: el("OPENINGVALUE", "-1000.00"),
+    });
+    item("Gadget", 5, "100630", {});
+
+    const ledger = (name: string, group: string, fields: Record<string, string> = {}): void => {
+      const existing = this.ledgers.find((l) => l.name === name);
+      Object.assign((existing ?? this.addLedger(name, group)).fields, fields);
+    };
+    ledger("Sales", "Sales Accounts");
+    ledger("Purchase", "Purchase Accounts");
+    for (const name of ["Consulting Income", "Repair Charges"]) {
+      ledger(name, "Sales Accounts", {
+        "GSTDETAILS.LIST": fakeGstDetails(18),
+        "HSNDETAILS.LIST": fakeHsnDetails("998311"),
+      });
+    }
+    ledger("Round Off", "Indirect Expenses");
+    for (const [name, head] of [
+      ["CGST", "CGST"],
+      ["SGST", "SGST/UTGST"],
+      ["IGST", "IGST"],
+    ] as const) {
+      ledger(name, "Duties & Taxes", {
+        TAXTYPE: el("TAXTYPE", "GST"),
+        GSTDUTYHEAD: el("GSTDUTYHEAD", head),
+      });
+    }
+    for (const [name, group, state, gstin] of [
+      ["Local Buyer", "Sundry Debtors", "Karnataka", "29AAAPA1111A1Z1"],
+      ["Far Buyer", "Sundry Debtors", "Maharashtra", "27AAAPA2222A1Z2"],
+      ["Local Seller", "Sundry Creditors", "Karnataka", "29AAAPA3333A1Z3"],
+      ["Far Seller", "Sundry Creditors", "Maharashtra", "27AAAPA4444A1Z4"],
+    ] as const) {
+      ledger(name, group, {
+        ISBILLWISEON: el("ISBILLWISEON", "Yes"),
+        "LEDMAILINGDETAILS.LIST":
+          "<LEDMAILINGDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM>" +
+          `${el("STATE", state)}<COUNTRY>India</COUNTRY></LEDMAILINGDETAILS.LIST>`,
+        "LEDGSTREGDETAILS.LIST":
+          "<LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM>" +
+          `<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>${el("GSTIN", gstin)}` +
+          "</LEDGSTREGDETAILS.LIST>",
+      });
+    }
   }
 
   addVoucher(voucher: Partial<FakeVoucher> & Pick<FakeVoucher, "date" | "lines">): FakeVoucher {
@@ -211,7 +432,7 @@ export class FakeTally {
       return "<RESPONSE>Could not set the current company</RESPONSE>";
     }
     if (childText(header, "TALLYREQUEST") === "Import") {
-      return this.#import(child(child(body, "DATA"), "TALLYMESSAGE"));
+      return this.#import(child(child(body, "DATA"), "TALLYMESSAGE"), xml);
     }
     const period = this.#period(variables);
     const id = childText(header, "ID");
@@ -269,11 +490,46 @@ export class FakeTally {
       items =
         `<COMPANY NAME="${escapeXml(this.companyName)}">${el("GUID", COMPANY_GUID)}` +
         `${el("BOOKSFROM", compactDate(this.booksFrom))}` +
-        `${el("ENDINGAT", last ? compactDate(last) : "")}</COMPANY>`;
+        `${el("ENDINGAT", last ? compactDate(last) : "")}` +
+        `${this.#companyFlags()}</COMPANY>`;
+    } else if (type === "TaxUnit") {
+      items = this.gst.on
+        ? `<TAXUNIT NAME="Demo Registration" TAXTYPE="GST">${el("GSTREGNUMBER", this.gst.gstin)}` +
+          `${el("STATENAME", this.gst.state)}<GSTREGISTRATIONDETAILS.LIST>` +
+          `<FROMDATE>${compactDate(this.booksFrom)}</FROMDATE>` +
+          `${el("STATE", this.gst.state)}${el("REGISTRATIONTYPE", this.gst.registrationType)}` +
+          "</GSTREGISTRATIONDETAILS.LIST></TAXUNIT>"
+        : "";
+    } else if (type === "StockItem") {
+      items = this.stockItems
+        .filter((i) => this.#picked(i, filter))
+        .map((i) => this.#stockItemXml(i, period))
+        .join("");
+    } else if (type === "StockGroup") {
+      items = this.stockGroups
+        .map(
+          (g) =>
+            `<STOCKGROUP NAME="${escapeXml(g.name)}">${el("PARENT", g.parent)}` +
+            `${el("GUID", this.guid(g.masterId))}</STOCKGROUP>`,
+        )
+        .join("");
+    } else if (type === "Unit") {
+      items = this.units
+        .map(
+          (u) =>
+            `<UNIT NAME="${escapeXml(u.name)}">${el("NAME", u.name)}` +
+            `${el("ISSIMPLEUNIT", u.compound ? "No" : "Yes")}` +
+            `${el("DECIMALPLACES", u.decimalPlaces)}` +
+            (u.uqc
+              ? "<REPORTINGUQCDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM>" +
+                `${el("REPORTINGUQCNAME", u.uqc)}</REPORTINGUQCDETAILS.LIST>`
+              : "") +
+            "</UNIT>",
+        )
+        .join("");
     } else if (type === "Ledger") {
-      const masterId = /\$MasterID = (\d+)/.exec(filter)?.[1];
       items = this.ledgers
-        .filter((l) => masterId === undefined || l.masterId === Number(masterId))
+        .filter((l) => this.#picked(l, filter))
         .map((l) => this.#ledgerXml(l, period))
         .join("");
     } else if (type === "Group") {
@@ -300,6 +556,63 @@ export class FakeTally {
     return (
       "<ENVELOPE><BODY><DESC><CMPINFO><LEDGER>0</LEDGER></CMPINFO></DESC>" +
       `<DATA><COLLECTION>${items}</COLLECTION></DATA></BODY></ENVELOPE>`
+    );
+  }
+
+  /** A master filtered by `$MasterID = n`, possibly several joined with OR. */
+  #picked(master: { masterId: number }, filter: string): boolean {
+    const wanted = [...filter.matchAll(/\$MasterID = (\d+)/g)].map((m) => Number(m[1]));
+    return wanted.length === 0 || wanted.includes(master.masterId);
+  }
+
+  #companyFlags(): string {
+    const { on, inventory, integrated, batches, godowns, billWise, state } = this.gst;
+    const flag = (name: string, value: boolean): string => el(name, value ? "Yes" : "No");
+    return (
+      flag("ISGSTON", on) +
+      flag("ISINVENTORYON", inventory) +
+      flag("ISINTEGRATED", integrated) +
+      flag("ISBATCHWISEON", batches) +
+      flag("ISMULTIGODOWNON", godowns) +
+      flag("ISBILLWISEON", billWise) +
+      el("STATENAME", state)
+    );
+  }
+
+  /** Quantity held and its value after the opening stock and every entry up to `asOf`. */
+  #closing(item: FakeStockItem, asOf: string): { quantity: number; value: number } {
+    const number = (xml: string | undefined, name: string): number =>
+      Number.parseFloat(textOf(xml ?? "", name)) || 0;
+    let quantity = number(item.fields.OPENINGBALANCE, "OPENINGBALANCE");
+    // A fake: the value is the quantity at the opening rate, not Tally's costing.
+    const rate = number(item.fields.OPENINGRATE, "OPENINGRATE");
+    for (const v of this.vouchers) {
+      if (v.date > asOf) continue;
+      for (const line of v.invoice?.items ?? []) {
+        if (textOf(line, "STOCKITEMNAME") !== item.name) continue;
+        // Stock moves by this flag, not by the sign of the amount; without it, stock comes in.
+        const inward = textOf(line, "ISDEEMEDPOSITIVE") !== "No";
+        quantity += (inward ? 1 : -1) * number(line, "ACTUALQTY");
+      }
+    }
+    return { quantity, value: Math.round(quantity * rate * 100) };
+  }
+
+  #stockItemXml(item: FakeStockItem, period: Range): string {
+    const unit = textOf(item.fields.BASEUNITS ?? "", "BASEUNITS");
+    const { quantity, value } = this.#closing(item, period.to);
+    const closing =
+      quantity === 0
+        ? ""
+        : el("CLOSINGBALANCE", ` ${quantity} ${unit}`) +
+          el("CLOSINGRATE", `${(value / 100 / quantity).toFixed(2)}/${unit}`) +
+          el("CLOSINGVALUE", amountText(-value));
+    const names = [item.name, ...item.aliases].map((n) => el("NAME", n)).join("");
+    return (
+      `<STOCKITEM NAME="${escapeXml(item.name)}">${el("GUID", this.guid(item.masterId))}` +
+      `${el("MASTERID", ` ${item.masterId}`)}${el("ALTERID", ` ${item.alterId}`)}` +
+      `${Object.values(item.fields).join("")}${closing}` +
+      `<LANGUAGENAME.LIST><NAME.LIST>${names}</NAME.LIST></LANGUAGENAME.LIST></STOCKITEM>`
     );
   }
 
@@ -361,7 +674,48 @@ export class FakeTally {
     );
   }
 
+  /** An invoice holds both ledger lists, and the stock lines. */
+  #invoiceXml(v: FakeVoucher, invoice: FakeInvoice): string {
+    const all = invoice.ledgers.map((block) =>
+      block.replaceAll("LEDGERENTRIES.LIST", "ALLLEDGERENTRIES.LIST"),
+    );
+    const byLedger = new Map<string, string[]>();
+    for (const item of invoice.items) {
+      const ledger = textOf(rawElements(item, "ACCOUNTINGALLOCATIONS.LIST")[0] ?? "", "LEDGERNAME");
+      byLedger.set(ledger, [...(byLedger.get(ledger) ?? []), item]);
+    }
+    for (const [ledger, items] of byLedger) {
+      const total = items.reduce((sum, i) => sum + signedPaise(textOf(i, "AMOUNT")), 0);
+      const stock = items.map((i) =>
+        without(i, "ACCOUNTINGALLOCATIONS.LIST").replaceAll(
+          "ALLINVENTORYENTRIES.LIST",
+          "INVENTORYALLOCATIONS.LIST",
+        ),
+      );
+      all.push(
+        `<ALLLEDGERENTRIES.LIST>${el("LEDGERNAME", ledger)}` +
+          `${el("ISDEEMEDPOSITIVE", total < 0 ? "Yes" : "No")}${el("AMOUNT", amountText(total))}` +
+          `${stock.join("")}</ALLLEDGERENTRIES.LIST>`,
+      );
+    }
+    return (
+      `<VOUCHER REMOTEID="${escapeXml(v.remoteId || this.guid(v.masterId))}">` +
+      `${el("DATE", compactDate(v.date))}` +
+      `${el("EFFECTIVEDATE", compactDate(v.effectiveDate ?? v.date))}${el("GUID", this.guid(v.masterId))}` +
+      `${el("MASTERID", ` ${v.masterId}`)}${el("ALTERID", ` ${v.alterId}`)}` +
+      `${el("VOUCHERTYPENAME", v.type)}${el("VOUCHERNUMBER", v.number)}` +
+      `${el("NARRATION", v.narration)}${el("REFERENCE", v.reference)}` +
+      `${el("REMOTEGUID", v.remoteId)}` +
+      "<ISCANCELLED>No</ISCANCELLED><ISOPTIONAL>No</ISOPTIONAL>" +
+      el("VCHGSTSTATUSISUNCERTAIN", invoice.uncertain ? "Yes" : "No") +
+      el("VCHGSTSTATUSISINCLUDED", invoice.uncertain ? "No" : "Yes") +
+      `${Object.values(invoice.header).join("")}${v.extra ?? ""}` +
+      `${invoice.items.join("")}${invoice.ledgers.join("")}${all.join("")}</VOUCHER>`
+    );
+  }
+
   #voucherXml(v: FakeVoucher): string {
+    if (v.invoice) return this.#invoiceXml(v, v.invoice);
     const lines = v.lines.map((line) => {
       const bank = line.bank
         ? Object.entries(line.bank)
@@ -474,11 +828,13 @@ export class FakeTally {
 
   // ---- import ----
 
-  #import(message: XmlNode | undefined): string {
+  #import(message: XmlNode | undefined, xml: string): string {
     const result = { CREATED: 0, ALTERED: 0, DELETED: 0, ERRORS: 0, EXCEPTIONS: 0, LASTVCHID: 0 };
     let error = "";
     const node = message?.children[0];
-    if (node?.name === "VOUCHER") error = this.#importVoucher(node, result);
+    const raw = rawElements(xml, node?.name ?? "NONE")[0] ?? "";
+    if (node?.name === "VOUCHER") error = this.#importVoucher(node, raw, result);
+    else if (node?.name === "STOCKITEM") error = this.#importStockItem(node, raw, result);
     else if (node?.name === "LEDGER") error = this.#importLedger(node, result);
     const counts = Object.entries(result)
       .map(([k, v]) => el(k, v))
@@ -490,7 +846,7 @@ export class FakeTally {
     );
   }
 
-  #importVoucher(node: XmlNode, result: Record<string, number>): string {
+  #importVoucher(node: XmlNode, raw: string, result: Record<string, number>): string {
     const action = node.attrs.ACTION ?? "Create";
     const tagged = node.attrs.TAGNAME === "Master ID";
     const remoteId = node.attrs.REMOTEID ?? "";
@@ -511,8 +867,10 @@ export class FakeTally {
 
     if (action === "Delete") {
       const failed = this.exceptions.findIndex((e) => remoteId !== "" && e.remoteId === remoteId);
-      if (existing) this.vouchers.splice(this.vouchers.indexOf(existing), 1);
-      else if (failed >= 0) this.exceptions.splice(failed, 1);
+      if (existing) {
+        this.vouchers.splice(this.vouchers.indexOf(existing), 1);
+        if (existing.remoteId) this.#deleted.add(existing.remoteId);
+      } else if (failed >= 0) this.exceptions.splice(failed, 1);
       else {
         result.ERRORS = 1;
         return "Voucher does not exist!";
@@ -522,6 +880,11 @@ export class FakeTally {
       return "";
     }
 
+    const isInvoice =
+      childText(node, "ISINVOICE") === "Yes" ||
+      !!existing?.invoice ||
+      !!child(node, "LEDGERENTRIES.LIST");
+    if (isInvoice) return this.#importInvoice(node, raw, existing, result);
     const lines = children(node, "ALLLEDGERENTRIES.LIST").map((entry): FakeLine => {
       const bank = child(entry, "BANKALLOCATIONS.LIST");
       const extra = entry.children
@@ -592,6 +955,232 @@ export class FakeTally {
       result.ALTERED = 1;
     } else result.CREATED = 1;
     result.LASTVCHID = added.masterId;
+    return "";
+  }
+
+  #importInvoice(
+    node: XmlNode,
+    raw: string,
+    existing: FakeVoucher | undefined,
+    result: Record<string, number>,
+  ): string {
+    const remoteId = node.attrs.REMOTEID ?? "";
+    const date = isoDate(childText(node, "DATE"));
+    const badDate = this.educationMode && !allowedDay(date);
+    const parts = rawChildren(raw);
+    const sentLedgers = parts.filter((p) => p.name === "LEDGERENTRIES.LIST").map((p) => p.xml);
+    let sentItems = parts.filter((p) => p.name === "ALLINVENTORYENTRIES.LIST").map((p) => p.xml);
+    const ledgers = sentLedgers.length > 0 ? sentLedgers : (existing?.invoice?.ledgers ?? []);
+    const items = sentItems.length > 0 ? sentItems : (existing?.invoice?.items ?? []);
+
+    const fail = (reason: string): string => {
+      // A failed new voucher is kept as an exception; a failed alter is only refused.
+      if (existing) result.ERRORS = 1;
+      else {
+        result.EXCEPTIONS = 1;
+        this.exceptions.push({ remoteId, name: "" });
+      }
+      return reason;
+    };
+    const named = (name: string): boolean => this.ledgers.some((l) => l.name === name);
+    const postings = new Map<string, number>();
+    const post = (entry: string, amount: number): void => {
+      const name = textOf(entry, "LEDGERNAME");
+      postings.set(name, (postings.get(name) ?? 0) + amount);
+    };
+    // Tally gives no reason for these.
+    if (child(node, "ALLLEDGERENTRIES.LIST")) return fail("");
+    const view =
+      node.attrs.OBJVIEW ?? (childText(node, "PERSISTEDVIEW") || (existing ? "kept" : ""));
+    if (items.length === 0 && view === "") return fail("");
+    for (const item of items) {
+      const name = textOf(item, "STOCKITEMNAME");
+      if (!this.stockItems.some((i) => i.name === name)) {
+        return fail(`Stock Item '${name}' does not exist!`);
+      }
+      const allocations = rawElements(item, "ACCOUNTINGALLOCATIONS.LIST");
+      if (allocations.length === 0) return fail("");
+      for (const entry of allocations) post(entry, signedPaise(textOf(entry, "AMOUNT")));
+    }
+    for (const entry of ledgers) post(entry, signedPaise(textOf(entry, "AMOUNT")));
+    const missing = [...postings.keys()].find((name) => !named(name));
+    if (missing !== undefined) return fail(`Ledger '${missing}' does not exist!`);
+    if ([...postings.values()].reduce((sum, a) => sum + a, 0) !== 0) {
+      return fail("Voucher totals do not match!");
+    }
+    if (badDate && !existing) return fail("Voucher date is missing");
+
+    sentItems = sentItems.map((item) => this.#completeItem(item));
+    const type = childText(node, "VOUCHERTYPENAME") || existing?.type || "";
+    const number = childText(node, "VOUCHERNUMBER") || existing?.number || "";
+    const header: Record<string, string> = { ...existing?.invoice?.header };
+    const own = new Set([
+      "DATE",
+      "EFFECTIVEDATE",
+      "VOUCHERTYPENAME",
+      "VOUCHERNUMBER",
+      "NARRATION",
+      "REFERENCE",
+      "LEDGERENTRIES.LIST",
+      "ALLINVENTORYENTRIES.LIST",
+    ]);
+    const sent = new Map<string, string>();
+    for (const part of parts) {
+      if (!own.has(part.name)) sent.set(part.name, (sent.get(part.name) ?? "") + part.xml);
+    }
+    Object.assign(header, Object.fromEntries(sent));
+    header.ISINVOICE ??= "<ISINVOICE>Yes</ISINVOICE>";
+    header.PERSISTEDVIEW ??= "<PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>";
+
+    // The mark is worked out again only for lines that are new or changed.
+    const asBefore =
+      !!existing?.invoice &&
+      sentLedgers.every((line) => existing.invoice?.ledgers.includes(line)) &&
+      sentItems.every((line) => existing.invoice?.items.includes(line));
+    const kept = asBefore ? existing?.invoice?.uncertain : undefined;
+    const duplicate = this.vouchers.some(
+      (v) => v !== existing && v.type === type && number !== "" && v.number === number,
+    );
+    const uncertain = kept ?? (duplicate || this.#uncertain(ledgers, items));
+    const invoice: FakeInvoice = {
+      ledgers: sentLedgers.length > 0 ? sentLedgers : ledgers,
+      items: sentItems.length > 0 ? sentItems : items,
+      header,
+      uncertain,
+    };
+    const lines: FakeLine[] = [...postings].map(([ledger, amount]) => ({
+      ledger,
+      amount,
+      bills: invoice.ledgers
+        .filter((entry) => textOf(entry, "LEDGERNAME") === ledger)
+        .flatMap((entry) => rawElements(entry, "BILLALLOCATIONS.LIST"))
+        .map((bill) => ({
+          type: textOf(bill, "BILLTYPE"),
+          name: textOf(bill, "NAME"),
+          amount: signedPaise(textOf(bill, "AMOUNT")),
+          period: textOf(bill, "BILLCREDITPERIOD"),
+        })),
+    }));
+    const optional = (name: "NARRATION" | "REFERENCE", old: string | undefined): string =>
+      child(node, name) ? childText(node, name) : (old ?? "");
+    const fields = {
+      type,
+      number,
+      narration: optional("NARRATION", existing?.narration),
+      reference: optional("REFERENCE", existing?.reference),
+      lines,
+      invoice,
+    };
+    const effective = isoDate(childText(node, "EFFECTIVEDATE"));
+    if (existing) {
+      existing.effectiveDate = effective || (existing.effectiveDate ?? existing.date);
+      Object.assign(existing, fields, badDate || !date ? {} : { date });
+      this.touch(existing);
+      result.ALTERED = 1;
+      result.LASTVCHID = existing.masterId;
+      return "";
+    }
+    const tagged = node.attrs.TAGNAME === "Master ID";
+    const added = this.addVoucher({
+      ...fields,
+      date,
+      ...(effective ? { effectiveDate: effective } : {}),
+      remoteId: tagged ? "" : remoteId,
+    });
+    const failed = this.exceptions.findIndex((e) => remoteId !== "" && e.remoteId === remoteId);
+    // A deleted identifier is created again, but reported as altered.
+    if (failed >= 0) this.exceptions.splice(failed, 1);
+    result[failed >= 0 || this.#deleted.has(remoteId) ? "ALTERED" : "CREATED"] = 1;
+    result.LASTVCHID = added.masterId;
+    return "";
+  }
+
+  /** What Tally fills in on a stock line, and the quantity it drops for an unknown unit. */
+  #completeItem(line: string): string {
+    let out = line;
+    const quantity = textOf(line, "ACTUALQTY").trim();
+    const unit = quantity.slice(quantity.indexOf(" ") + 1);
+    if (quantity && !this.units.some((u) => u.name.toLowerCase() === unit.toLowerCase())) {
+      out = without(without(out, "ACTUALQTY"), "BILLEDQTY");
+    }
+    if (rawElements(out, "BATCHALLOCATIONS.LIST").length > 0) return out;
+    const extra =
+      (textOf(out, "DISCOUNT") ? "" : "<DISCOUNT> 0</DISCOUNT>") +
+      "<BATCHALLOCATIONS.LIST><GODOWNNAME>Main Location</GODOWNNAME>" +
+      "<BATCHNAME>Primary Batch</BATCHNAME>" +
+      "<ORDERNO>&#4; Not Applicable</ORDERNO></BATCHALLOCATIONS.LIST>";
+    return `<ALLINVENTORYENTRIES.LIST>${inner(out)}${extra}</ALLINVENTORYENTRIES.LIST>`;
+  }
+
+  #uncertain(ledgers: string[], items: string[]): boolean {
+    const details = (name: string): string =>
+      this.ledgers.find((l) => l.name === name)?.fields["GSTDETAILS.LIST"] ?? "";
+    const lacksCess = (gst: string): boolean => gst !== "" && !hasCess(gst);
+    const badItem = items.some((line) => {
+      const item = this.stockItems.find((i) => i.name === textOf(line, "STOCKITEMNAME"));
+      const ledger = textOf(rawElements(line, "ACCOUNTINGALLOCATIONS.LIST")[0] ?? "", "LEDGERNAME");
+      const unitName = textOf(item?.fields.BASEUNITS ?? "", "BASEUNITS");
+      const unit = this.units.find((u) => u.name === unitName);
+      return lacksCess(details(ledger) || (item?.fields["GSTDETAILS.LIST"] ?? "")) || !unit?.uqc;
+    });
+    return badItem || ledgers.some((entry) => lacksCess(details(textOf(entry, "LEDGERNAME"))));
+  }
+
+  #importStockItem(node: XmlNode, raw: string, result: Record<string, number>): string {
+    const action = node.attrs.ACTION ?? "Create";
+    const current = node.attrs.NAME ?? "";
+    const loose = (name: string): string => name.toLowerCase();
+    const existing = this.stockItems.find((i) => loose(i.name) === loose(current));
+    if (action === "Delete") {
+      // The real Tally stopped on an empty master delete.
+      if (!child(node, "NAME.LIST")) throw new Error("Memory Access Violation");
+      const failed = this.exceptions.findIndex((e) => e.name === current);
+      const used = this.vouchers.some((v) =>
+        v.invoice?.items.some((line) => textOf(line, "STOCKITEMNAME") === existing?.name),
+      );
+      if (failed >= 0) this.exceptions.splice(failed, 1);
+      else if (!existing) {
+        result.ERRORS = 1;
+        return "Item does not exist!";
+      } else if (used) {
+        result.ERRORS = 1;
+        return "Cannot be deleted!";
+      } else this.stockItems.splice(this.stockItems.indexOf(existing), 1);
+      result.DELETED = 1;
+      return "";
+    }
+    const names = children(child(node, "NAME.LIST"), "NAME").map((n) => n.text);
+    const sent = new Map<string, string>();
+    for (const part of rawChildren(raw)) {
+      if (part.name === "NAME.LIST") continue;
+      sent.set(part.name, (sent.get(part.name) ?? "") + part.xml);
+    }
+    const group = childText(node, "PARENT");
+    const unit = childText(node, "BASEUNITS");
+    const badGroup = group !== "" && !this.stockGroups.some((g) => loose(g.name) === loose(group));
+    const badUnit = unit !== "" && !this.units.some((u) => loose(u.name) === loose(unit));
+    if (badGroup || badUnit) {
+      result.EXCEPTIONS = 1;
+      this.exceptions.push({ remoteId: "", name: names[0] ?? current });
+      return badGroup ? `Stock Group '${group}' does not exist!` : `Unit '${unit}' does not exist!`;
+    }
+    // Create on an existing name alters it, and Alter on a missing one creates it.
+    const item = existing ?? this.addStockItem(current);
+    result[existing ? "ALTERED" : "CREATED"] = 1;
+    if (existing) item.alterId = ++this.#alterId;
+    const name = names[0] ?? item.name;
+    if (names.length > 0) item.aliases = names.slice(1);
+    for (const v of this.vouchers) {
+      if (!v.invoice) continue;
+      v.invoice.items = v.invoice.items.map((line) =>
+        textOf(line, "STOCKITEMNAME") === item.name
+          ? line.replace(/<STOCKITEMNAME>[^<]*<\/STOCKITEMNAME>/, () => el("STOCKITEMNAME", name))
+          : line,
+      );
+    }
+    item.name = name;
+    // Top-level fields merge; each dated list is replaced as a whole.
+    Object.assign(item.fields, Object.fromEntries(sent));
     return "";
   }
 
