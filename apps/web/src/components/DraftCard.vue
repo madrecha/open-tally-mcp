@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { checkBalance, type Draft, formatMoney } from "@otm/shared";
+import { checkBalance, type Draft, DUPLICATE_FIELD, formatMoney } from "@otm/shared";
 import {
   Check,
   ChevronDown,
@@ -27,6 +27,7 @@ import { useUnsaved } from "../lib/unsaved.ts";
 import { hasErrors, useDraftsStore } from "../stores/drafts.ts";
 import AppIcon from "./AppIcon.vue";
 import DraftResult from "./DraftResult.vue";
+import DuplicateCompare from "./DuplicateCompare.vue";
 import EntryChange from "./EntryChange.vue";
 import KeyHint from "./KeyHint.vue";
 import LedgerEditor from "./LedgerEditor.vue";
@@ -99,6 +100,14 @@ const summary = computed(() => {
   const ledger = props.draft.target === "ledger" ? (props.draft.after ?? props.draft.before) : null;
   return { date: "", text: ledger?.name ?? "", amount: "" };
 });
+
+const comparing = ref(false);
+const suspected = computed(
+  () =>
+    (waiting.value || props.draft.status === "unknown") &&
+    !!voucher.value &&
+    props.draft.validationMessages.some((message) => message.field === DUPLICATE_FIELD),
+);
 
 async function reject(): Promise<void> {
   if (!mayReject()) return;
@@ -237,7 +246,19 @@ async function reject(): Promise<void> {
             <q-btn outline no-caps label="I have checked it" @click="store.markSeen(draft.id)" />
           </div>
         </MessageBox>
-        <EntryChange :operation="draft.operation" :before="draft.before" :after="draft.after" />
+        <div v-if="suspected" class="q-mb-md">
+          <q-btn outline no-caps :aria-expanded="comparing" @click="comparing = !comparing">
+            <span>{{ comparing ? "Close the comparison" : "Compare with the other entry" }}</span>
+          </q-btn>
+          <DuplicateCompare v-if="comparing" :draft="draft" class="q-mt-sm" />
+        </div>
+        <!-- The comparison of a new entry already shows it, beside the other one. -->
+        <EntryChange
+          v-if="!(suspected && comparing && draft.operation === 'create')"
+          :operation="draft.operation"
+          :before="draft.before"
+          :after="draft.after"
+        />
 
         <form
           v-if="rejecting && (waiting || draft.status === 'unknown')"

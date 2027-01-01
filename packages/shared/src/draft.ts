@@ -40,6 +40,9 @@ export function canTransition(from: DraftStatus, to: DraftStatus): boolean {
   return TRANSITIONS[from].includes(to);
 }
 
+/** The `field` of a warning that another entry or request looks the same. */
+export const DUPLICATE_FIELD = "duplicate";
+
 export const ValidationMessageSchema = z.object({
   level: z.enum(["error", "warning"]),
   message: z.string(),

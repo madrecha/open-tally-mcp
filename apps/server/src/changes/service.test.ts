@@ -39,6 +39,11 @@ const direct = (): void => void h.core.settings.update({ mode: "direct" });
 const logged = () => h.core.log.list({ limit: 50, offset: 0 }).entries;
 const approve = (draft: Draft) => h.core.changes.approve(draft.id, draft.revision);
 
+const pairOf = (amount: number) => [
+  { ledger: "Rent", debit: amount },
+  { ledger: "Cash", credit: amount },
+];
+
 /** An entry made by hand in Tally. */
 const handmade = () =>
   h.fake.addVoucher({
@@ -185,6 +190,40 @@ describe("drafts and approval", () => {
     handmade();
     await expect(approve(draft)).rejects.toMatchObject({ status: 409 });
     expect((await approve(h.core.changes.getDraft(draft.id) as Draft)).status).toBe("posted");
+  });
+
+  test("a suspected duplicate can be read for comparing, from Tally and from our requests", async () => {
+    const entry = handmade();
+    const first = await pending(create({ date: "2026-04-02", narration: "First" }));
+    const second = await pending(create({ date: "2026-04-02" }));
+    const compare = (id: string) => h.core.changes.duplicatesOf(id);
+
+    expect(first.validationMessages).toEqual([]);
+    expect((await compare(second.id)).matches).toMatchObject([
+      { source: "draft", draftId: first.id, status: "draft", voucher: { narration: "First" } },
+    ]);
+
+    const handmadeCopy = await pending(create({ date: "2026-04-02", lines: pairOf(700) }));
+    expect(handmadeCopy.validationMessages).toMatchObject([{ field: "duplicate" }]);
+    const found = await compare(handmadeCopy.id);
+    expect(found.matches).toMatchObject([
+      { source: "tally", voucher: { type: "payment", date: "2026-04-02" } },
+    ]);
+    expect(found.problem).toBeUndefined();
+
+    h.fake.vouchers.splice(h.fake.vouchers.indexOf(entry), 1);
+    expect((await compare(handmadeCopy.id)).matches).toEqual([]);
+    h.fake.companyOpen = false;
+    expect((await compare(second.id)).problem).toContain("No company is open");
+    expect((await compare(second.id)).matches).toHaveLength(1);
+  });
+
+  test("a request already posted is shown once, as the entry in Tally", async () => {
+    const first = await approve(await pending());
+    const second = await pending();
+    const { matches } = await h.core.changes.duplicatesOf(second.id);
+    expect(matches).toMatchObject([{ source: "tally", draftId: first.id }]);
+    expect(matches).toHaveLength(1);
   });
 
   test("our own draft posted since counts, even once it is gone from Tally", async () => {

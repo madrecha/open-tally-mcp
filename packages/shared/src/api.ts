@@ -23,6 +23,7 @@
  * GET    /api/groups              MasterSearchQuery -> GroupListResponse
  * GET    /api/drafts              DraftListQuery -> DraftListResponse
  * GET    /api/drafts/:id          DraftResponse
+ * GET    /api/drafts/:id/duplicates -> DuplicatesResponse (entries that look like this one)
  * PUT    /api/drafts/:id          DraftEditRequest -> DraftResponse
  * POST   /api/drafts/:id/approve  ApproveRequest -> DraftResponse
  * POST   /api/drafts/:id/reject   RejectRequest -> DraftResponse
@@ -56,7 +57,7 @@ import { LedgerInputSchema } from "./ledger.ts";
 import { LogEntrySchema } from "./log.ts";
 import { NoteSchema, NoteTextSchema } from "./note.ts";
 import { ModeSchema, TallyAddressSchema } from "./settings.ts";
-import { IsoDateSchema, VoucherInputSchema } from "./voucher.ts";
+import { IsoDateSchema, VoucherInputSchema, VoucherLineSchema } from "./voucher.ts";
 
 export const ApiErrorSchema = z.object({
   error: z.object({ message: z.string(), details: z.array(z.string()).optional() }),
@@ -137,6 +138,45 @@ export type DraftListResponse = z.infer<typeof DraftListResponseSchema>;
 
 export const DraftResponseSchema = z.object({ draft: DraftSchema });
 export type DraftResponse = z.infer<typeof DraftResponseSchema>;
+
+/** An entry that looks like a draft, for showing beside it. Lines are as Tally or we hold them. */
+export const ComparedVoucherSchema = z.object({
+  /** One of our voucher types, or the name of the voucher type in Tally. */
+  type: z.string(),
+  date: IsoDateSchema,
+  narration: z.string().optional(),
+  voucherNumber: z.string().optional(),
+  reference: z.string().optional(),
+  lines: z.array(VoucherLineSchema),
+});
+export type ComparedVoucher = z.infer<typeof ComparedVoucherSchema>;
+
+export const DuplicateMatchSchema = z.discriminatedUnion("source", [
+  z.object({
+    source: z.literal("tally"),
+    voucher: ComparedVoucherSchema,
+    /** Our request that posted this entry, if one of the recent ones did. */
+    draftId: z.string().optional(),
+    originClient: z.string().optional(),
+  }),
+  z.object({
+    source: z.literal("draft"),
+    voucher: ComparedVoucherSchema,
+    draftId: z.string(),
+    originClient: z.string(),
+    status: DraftStatusSchema,
+  }),
+]);
+export type DuplicateMatch = z.infer<typeof DuplicateMatchSchema>;
+
+export const DuplicatesResponseSchema = z.object({
+  matches: z.array(DuplicateMatchSchema),
+  /** Matches in Tally that are not listed, when there are very many. */
+  more: z.int().nonnegative(),
+  /** Why Tally could not be looked at; `matches` then holds only our own requests. */
+  problem: z.string().optional(),
+});
+export type DuplicatesResponse = z.infer<typeof DuplicatesResponseSchema>;
 
 /** The draft revision the user was looking at. */
 const revision = z.int().min(1);

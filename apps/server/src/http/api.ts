@@ -163,6 +163,9 @@ export function createApi(
     }
     return c.json({ draft: draftOr404(id) });
   });
+  api.get("/drafts/:id/duplicates", async (c) =>
+    c.json(await changes.duplicatesOf(c.req.param("id"))),
+  );
   api.put("/drafts/:id", async (c) => {
     const edit = await parseBody(c, DraftEditRequestSchema);
     return c.json({ draft: await changes.edit(c.req.param("id"), edit) });

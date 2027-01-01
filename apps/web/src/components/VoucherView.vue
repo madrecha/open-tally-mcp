@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { checkBalance, formatMoney, type Voucher, type VoucherLine } from "@otm/shared";
+import {
+  checkBalance,
+  type ComparedVoucher,
+  formatMoney,
+  type VoucherLine,
+  VoucherTypeSchema,
+} from "@otm/shared";
 import { computed } from "vue";
 
 import type { HeaderField, LineMark } from "../lib/diff.ts";
@@ -11,7 +17,8 @@ import {
 } from "../lib/format.ts";
 
 const props = defineProps<{
-  voucher: Voucher;
+  /** One of our entries, or one read from Tally, which may be of any type. */
+  voucher: ComparedVoucher;
   changed?: HeaderField[];
   marks?: LineMark[];
   caption: string;
@@ -19,10 +26,15 @@ const props = defineProps<{
 
 const balance = computed(() => checkBalance(props.voucher.lines));
 
+function typeLabel(type: string): string {
+  const ours = VoucherTypeSchema.safeParse(type);
+  return ours.success ? VOUCHER_TYPE_LABELS[ours.data] : type;
+}
+
 const header = computed(() => {
   const voucher = props.voucher;
   const rows: { field: HeaderField; label: string; value: string }[] = [
-    { field: "type", label: "Type", value: VOUCHER_TYPE_LABELS[voucher.type] },
+    { field: "type", label: "Type", value: typeLabel(voucher.type) },
     { field: "date", label: "Date", value: formatDate(voucher.date) },
     { field: "voucherNumber", label: "Voucher number", value: voucher.voucherNumber ?? "" },
     { field: "reference", label: "Reference", value: voucher.reference ?? "" },

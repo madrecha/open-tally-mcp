@@ -12,6 +12,10 @@ import {
   VoucherSchema,
   type Draft,
   type DraftStatus,
+  DUPLICATE_FIELD,
+  type ComparedVoucher,
+  type DuplicateMatch,
+  type DuplicatesResponse,
   type Ledger,
   type Settings,
   type TallyResult,
@@ -19,13 +23,21 @@ import {
   type Voucher,
   withNarrationSuffix,
 } from "@otm/shared";
-import { TallyError } from "@otm/tally";
+import { TallyError, type VoucherDetail } from "@otm/tally";
 
 import type { TallyConnection } from "../tally.ts";
 import type { DraftStore, StoredDraft } from "../store/drafts.ts";
 import type { LogStore } from "../store/log.ts";
 import type { OwnLedgers } from "../store/own.ts";
-import { hasErrors, inspect, ledgerChanges, loose, signature, type Inspection } from "./inspect.ts";
+import {
+  hasErrors,
+  inspect,
+  ledgerChanges,
+  loose,
+  matchingVouchers,
+  signature,
+  type Inspection,
+} from "./inspect.ts";
 import { findInTally, type Finding } from "./outcome.ts";
 import type { ChangeOrigin, ChangeOutcome, ChangeRequest, ChangeService } from "./types.ts";
 
@@ -82,6 +94,11 @@ const stillWorking = (failure: unknown): boolean =>
 
 /** How long a posted request still counts when looking for a repeat. */
 const RECENT_MS = 24 * 60 * 60_000;
+
+/** Comparing is something the user waits for, so it gives up sooner than other reads. */
+const COMPARE_DEADLINE_MS = 20_000;
+const COMPARE_LIMIT = 10;
+const SLOW = "Tally was slow, so not every matching entry may be shown.";
 
 const IN_THE_BOOKS: readonly DraftStatus[] = ["posted", "unknown"];
 const OPEN_OR_POSTED: readonly DraftStatus[] = ["draft", "approved", "posting", ...IN_THE_BOOKS];
@@ -199,6 +216,29 @@ export class Changes implements ChangeService {
     return waiting?.alterId === alterId ? waiting.draft : null;
   }
 
+  /** Recent and waiting requests of our own to create an entry like this one. */
+  #twins(
+    company: string,
+    entry: Voucher,
+    statuses: readonly DraftStatus[],
+    self?: string,
+    asOf: number = Date.now(),
+  ): Draft[] {
+    const since = new Date(asOf - RECENT_MS).toISOString();
+    const wanted = signature(entry.lines);
+    return this.deps.drafts
+      .recentCreates(company, entry.date, since)
+      .map(({ draft }) => draft)
+      .filter(
+        (draft) =>
+          draft.id !== self &&
+          statuses.includes(draft.status) &&
+          draft.target === "voucher" &&
+          draft.after !== null &&
+          signature(draft.after.lines) === wanted,
+      );
+  }
+
   /** A recent or waiting request of our own for the same entry, which Tally may not show yet. */
   #earlierTwin(
     company: string,
@@ -208,20 +248,8 @@ export class Changes implements ChangeService {
   ): ValidationMessage | null {
     const { after } = inspection;
     if (after === null || !("lines" in after) || inspection.targetId !== null) return null;
-    const since = new Date(Date.now() - RECENT_MS).toISOString();
-    const wanted = signature(after.lines);
-    const earlier = this.deps.drafts
-      .recentCreates(company, after.date, since)
-      .find(
-        ({ draft }) =>
-          draft.id !== self &&
-          statuses.includes(draft.status) &&
-          draft.target === "voucher" &&
-          draft.after !== null &&
-          signature(draft.after.lines) === wanted,
-      );
-    if (!earlier) return null;
-    const { draft } = earlier;
+    const [draft] = this.#twins(company, after, statuses, self);
+    if (!draft) return null;
     const state =
       draft.status === "posted"
         ? `already posted${draft.tallyResult?.voucherNumber ? ` as number ${quoted(draft.tallyResult.voucherNumber)}` : ""}`
@@ -230,9 +258,72 @@ export class Changes implements ChangeService {
           : "waiting for approval";
     return {
       level: "warning",
+      field: DUPLICATE_FIELD,
       message:
         `This may be a duplicate of an earlier request from ${draft.originClient} with the same ` +
         `date, ledgers and amounts (draft ${draft.id}, ${state}).`,
+    };
+  }
+
+  /**
+   * The entries that look like this draft, read as they are now, for the user to compare. Only
+   * reads, so it does not wait behind a post.
+   */
+  async duplicatesOf(id: string): Promise<DuplicatesResponse> {
+    const stored = this.#require(id);
+    const { draft } = stored;
+    if (draft.target !== "voucher" || draft.after === null) return { matches: [], more: 0 };
+    const entry = draft.after;
+    const { company } = draft;
+    const own = draft.operation === "create";
+    const twins = own
+      ? this.#twins(company, entry, OPEN_OR_POSTED, id, Date.parse(draft.createdAt))
+      : [];
+
+    const inTally: DuplicateMatch[] = [];
+    const posted = new Set<string>();
+    let more = 0;
+    let problem: string | undefined;
+    try {
+      const client = this.deps.tally().client;
+      const budget = { deadlineMs: COMPARE_DEADLINE_MS };
+      const itself = stored.tallyKey ?? draft.tallyResult?.tallyId;
+      const found = await matchingVouchers(client, company, entry, itself ?? undefined, budget);
+      if (!found.complete) problem = SLOW;
+      more = Math.max(0, found.matches.length - COMPARE_LIMIT);
+      for (const { tallyId, date } of found.matches.slice(0, COMPARE_LIMIT)) {
+        const voucher = await client.getVoucher(company, { tallyId, date }, budget);
+        // Deleted since the search, or this draft's own entry after a lost reply.
+        if (!voucher || voucher.remoteId === `otm-${id}`) continue;
+        const by = twins.find((t) => t.tallyResult?.tallyId === tallyId);
+        if (by) posted.add(by.id);
+        inTally.push({
+          source: "tally",
+          voucher: compared(voucher),
+          ...(by ? { draftId: by.id, originClient: by.originClient } : {}),
+        });
+      }
+    } catch (failure) {
+      if (!(failure instanceof TallyError)) throw failure;
+      problem = failure.message;
+    }
+    const requests = twins.flatMap((twin): DuplicateMatch[] =>
+      posted.has(twin.id) || twin.target !== "voucher" || twin.after === null
+        ? []
+        : [
+            {
+              source: "draft",
+              draftId: twin.id,
+              originClient: twin.originClient,
+              status: twin.status,
+              voucher: twin.after,
+            },
+          ],
+    );
+    return {
+      matches: [...inTally, ...requests],
+      more,
+      ...(problem === undefined ? {} : { problem }),
     };
   }
 
@@ -722,6 +813,16 @@ function signed(request: ChangeRequest, suffix: string): ChangeRequest | null {
   if (narration.length > TEXT_MAX_LENGTH) return null;
   return { ...request, after: { ...request.after, narration } };
 }
+
+/** How an entry read from Tally is shown beside a draft. */
+const compared = (v: VoucherDetail): ComparedVoucher => ({
+  type: v.voucher?.type ?? v.voucherTypeName,
+  date: v.date,
+  ...(v.narration === "" ? {} : { narration: v.narration }),
+  ...(v.voucherNumber === "" ? {} : { voucherNumber: v.voucherNumber }),
+  ...(v.reference === "" ? {} : { reference: v.reference }),
+  lines: v.lines,
+});
 
 const ledgerOf = (value: Draft["after"]): Ledger => {
   if (value === null || "lines" in value) throw new Error("Not a ledger.");

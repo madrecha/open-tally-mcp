@@ -138,6 +138,9 @@ Open **Approvals**. The **Waiting** tab lists the entries.
 
 To approve several, open and check each, tick them, and press **Approve selected**.
 
+If an entry looks like one already in Tally, or one asked for earlier, a warning says so. Press **Compare with the
+other entry** to see both side by side. It is only a warning: a monthly rent, for example, can rightly look the same.
+
 Just before posting, the program checks Tally again. If the entry was changed in Tally meanwhile, nothing is posted.
 An entry with details the program cannot keep is not changed.
 

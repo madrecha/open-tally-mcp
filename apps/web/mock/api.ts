@@ -161,6 +161,11 @@ export function createMockApi() {
     const index = state.drafts.findIndex((draft) => draft.id === id);
     const draft = state.drafts[index];
     if (!draft) return fail(404, "That entry was not found.");
+    if (action === "duplicates") {
+      const entry = draft.target === "voucher" ? draft.after : null;
+      const voucher = entry && { ...entry, voucherNumber: "42", narration: "Already entered" };
+      return Response.json({ matches: voucher ? [{ source: "tally", voucher }] : [], more: 0 });
+    }
     if (method === "GET") return Response.json({ draft });
     const save = (changes: Record<string, unknown>) => {
       const next = DraftSchema.parse({ ...draft, ...changes, updatedAt: now() });

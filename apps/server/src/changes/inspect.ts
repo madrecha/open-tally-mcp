@@ -17,6 +17,7 @@ import {
   type Voucher,
   type VoucherLine,
   CONTACT_FIELDS,
+  DUPLICATE_FIELD,
 } from "@otm/shared";
 import {
   lockedMessage,
@@ -24,8 +25,10 @@ import {
   similarity,
   TallyError,
   type LedgerInfo,
+  type ReadOptions,
   type TallyClient,
   type VoucherDetail,
+  type VoucherSummary,
 } from "@otm/tally";
 
 import { redact } from "../mcp/text.ts";
@@ -60,7 +63,11 @@ const error = (message: string, field?: string): ValidationMessage => ({
   message,
   ...(field === undefined ? {} : { field }),
 });
-const warning = (message: string): ValidationMessage => ({ level: "warning", message });
+const warning = (message: string, field?: string): ValidationMessage => ({
+  level: "warning",
+  message,
+  ...(field === undefined ? {} : { field }),
+});
 
 const refuse = (...messages: ValidationMessage[]): Inspection => ({
   messages,
@@ -288,19 +295,31 @@ export const signature = (
     .toSorted()
     .join("\n\n");
 
+/** Entries in Tally with the same date, ledgers and amounts. */
+export async function matchingVouchers(
+  client: TallyClient,
+  company: string,
+  voucher: Voucher,
+  ignore: string | undefined,
+  options: ReadOptions = {},
+): Promise<{ matches: VoucherSummary[]; complete: boolean }> {
+  const { vouchers, complete } = await client.searchVouchers(
+    company,
+    { from: voucher.date, to: voucher.date, limit: 1000 },
+    options,
+  );
+  const wanted = signature(voucher.lines);
+  const matches = vouchers.filter((v) => v.tallyId !== ignore && signature(v.lines) === wanted);
+  return { matches, complete };
+}
+
 async function duplicates(
   client: TallyClient,
   company: string,
   voucher: Voucher,
   ignore: string | undefined,
 ): Promise<ValidationMessage[]> {
-  const { vouchers } = await client.searchVouchers(company, {
-    from: voucher.date,
-    to: voucher.date,
-    limit: 1000,
-  });
-  const wanted = signature(voucher.lines);
-  const matches = vouchers.filter((v) => v.tallyId !== ignore && signature(v.lines) === wanted);
+  const { matches } = await matchingVouchers(client, company, voucher, ignore);
   const [same] = matches;
   if (!same) return [];
   // The number is part of the text, so one more copy makes a new warning.
@@ -310,6 +329,7 @@ async function duplicates(
     warning(
       `This may be a duplicate: Tally already has a ${quoted(same.voucherTypeName)} entry ` +
         `${quoted(same.voucherNumber)} on ${same.date} with the same ledgers and ₹${total}.${more}`,
+      DUPLICATE_FIELD,
     ),
   ];
 }

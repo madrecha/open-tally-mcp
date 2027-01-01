@@ -124,6 +124,7 @@ test.each([
   ["GET", "/api/groups?company=x"],
   ["GET", "/api/drafts"],
   ["GET", "/api/drafts/x"],
+  ["GET", "/api/drafts/x/duplicates"],
   ["PUT", "/api/drafts/x"],
   ["POST", "/api/drafts/x/approve"],
   ["POST", "/api/drafts/x/reject"],

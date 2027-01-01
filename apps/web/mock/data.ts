@@ -131,7 +131,11 @@ export function demoDrafts(): Draft[] {
       createdAt: at(4),
       updatedAt: at(4),
       validationMessages: [
-        { level: "warning", message: "A receipt of this amount is already entered on this date." },
+        {
+          level: "warning",
+          field: "duplicate",
+          message: "A receipt of this amount is already entered on this date.",
+        },
       ],
       before: null,
       after: receipt,
