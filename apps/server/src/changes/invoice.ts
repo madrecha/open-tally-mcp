@@ -252,6 +252,29 @@ const CANNOT_GO_ON: readonly string[] = [
   "company_not_open",
 ];
 
+/**
+ * Where a voucher type is numbered by hand, Tally posts a sale or credit note sent without a number
+ * with none at all, and marks it GST-uncertain: GST requires an invoice number.
+ */
+async function checkUnnumbered(
+  client: TallyClient,
+  company: string,
+  voucher: Voucher,
+): Promise<ValidationMessage[]> {
+  if (voucher.type !== "sales" && voucher.type !== "credit_note") return [];
+  if (voucher.voucherNumber?.trim()) return [];
+  const name = TALLY_TYPES[voucher.type];
+  const type = (await client.voucherTypes(company)).find((t) => t.name === name);
+  if (!type || type.automaticNumbering) return [];
+  return [
+    warning(
+      `Tally does not number ${name} entries by itself in this company, so this one would have ` +
+        "no number and be marked GST-uncertain. Add the invoice number (voucher_number).",
+      "voucherNumber",
+    ),
+  ];
+}
+
 /** Only ever warnings: a check that could not be made must not stop the entry. */
 export async function checkTax(
   client: TallyClient,
@@ -262,7 +285,9 @@ export async function checkTax(
   try {
     const read = await readFacts(client, company, voucher);
     const units = voucher.items ? await client.units(company) : [];
-    return read.company.gst ? gstWarnings(voucher, read, units) : [];
+    if (!read.company.gst) return [];
+    const unnumbered = await checkUnnumbered(client, company, voucher);
+    return [...unnumbered, ...gstWarnings(voucher, read, units)];
   } catch (failure) {
     if (!(failure instanceof TallyError) || CANNOT_GO_ON.includes(failure.code)) throw failure;
     return [warning(`The GST could not be checked. ${failure.message}`, "lines")];

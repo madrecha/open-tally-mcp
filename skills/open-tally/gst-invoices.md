@@ -94,6 +94,8 @@ A warning does not stop the entry. Tell the user each one before they approve.
 - Cess valuation type or UQC missing: Tally will mark the invoice GST-uncertain, which leaves it
   out of returns. The user should set it in Tally first; correcting it later does not clear the
   entry.
+- No invoice number: Tally does not number this type in this company. Ask the user for the next
+  number, save again with `voucher_number`, and ask them to reject the first draft.
 - Voucher number already used: use another, or leave `voucher_number` out.
 - Voucher number over 16 characters on a sale or credit note: GST allows 16. Use a shorter one.
 

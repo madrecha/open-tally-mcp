@@ -326,7 +326,9 @@ const saveVoucher: Tool = {
     payment_method: choiceField(Object.keys(METHODS), "How the bank paid or received."),
     instrument_number: textField("Cheque or transaction number."),
     instrument_date: textField("Cheque date."),
-    voucher_number: textField("Only if the user gives one."),
+    voucher_number: textField(
+      "Only if the user gives one, or Tally does not number this type itself.",
+    ),
     reference: textField("Purchase: supplier's invoice number. Note: original invoice number."),
     company: companyField,
   },

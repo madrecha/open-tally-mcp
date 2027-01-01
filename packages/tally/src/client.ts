@@ -351,12 +351,11 @@ export class TallyClient extends TallyReader {
   }
 
   /** Replaces each ledger name with Tally's own spelling, or explains which one is missing. */
-  async #checkLedgers(
-    company: string,
+  #checkLedgers(
+    ledgers: LedgerInfo[],
     lines: VoucherLine[],
     present: readonly { ledger: string }[] = [],
-  ): Promise<VoucherLine[]> {
-    const ledgers = await this.ledgers(company);
+  ): VoucherLine[] {
     return lines.map((line) => {
       // The shared form trims names, so keep the exact ledger the entry already uses.
       const kept = present.find(
@@ -378,14 +377,16 @@ export class TallyClient extends TallyReader {
     current?: VoucherDetail,
   ): Promise<{ next: Voucher; header: string }> {
     const present = current?.lines ?? [];
-    const lines = await this.#checkLedgers(company, voucher.lines, present);
+    // Read once for all that follows: a large company has many ledgers.
+    const all = await this.ledgers(company);
+    const lines = this.#checkLedgers(all, voucher.lines, present);
     if (!isInvoice(voucher.type) || !voucher.party) {
       return { next: { ...voucher, lines }, header: "" };
     }
     let items = voucher.items;
     if (items) {
-      const ledgers = await this.#checkLedgers(
-        company,
+      const ledgers = this.#checkLedgers(
+        all,
         items.map((i) => ({ ledger: i.ledger, side: i.side, amountPaise: i.amountPaise })),
         present,
       );
@@ -405,7 +406,7 @@ export class TallyClient extends TallyReader {
 
     const used = ledgerPostings(next).map((p) => p.ledger);
     // The masters as they were on the voucher's date: a back-dated entry takes the old ones.
-    const facts = await this.#partyFacts(company, voucher.date, party.ledger, used);
+    const facts = await this.#partyFacts(company, voucher.date, party.ledger, used, all);
     const before = current?.voucher?.party;
     if (before && loose(before.ledger) === loose(party.ledger)) {
       // Tally keeps what an alter leaves out, so what was taken out is sent empty.
@@ -454,13 +455,13 @@ export class TallyClient extends TallyReader {
     voucherDate: string,
     party: string,
     used: string[],
+    ledgers: LedgerInfo[],
   ): Promise<{
     state?: string;
     country?: string;
     gstin?: string;
     registrationType?: RegistrationType;
   }> {
-    const ledgers = await this.ledgers(company);
     const ids = [party, ...used].flatMap((name) => findLedger(ledgers, name)?.masterId ?? []);
     const { nodes, raw } = await this.masters(
       company,

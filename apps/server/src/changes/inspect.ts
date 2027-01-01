@@ -90,14 +90,19 @@ const OWN_ONLY =
   "The settings allow changing only entries made by this app, and this one was not. " +
   "Change it in Tally.";
 
+/**
+ * `refusalsOnly` leaves out the checks of entries that can only warn, for the second look just
+ * before posting, where warnings are not used and the searches take Tally seconds.
+ */
 export async function inspect(
   context: InspectContext,
   request: ChangeRequest,
+  { refusalsOnly = false } = {},
 ): Promise<Inspection> {
   await context.client.requireCompany(request.company);
   switch (request.target) {
     case "voucher":
-      return inspectVoucher(context, request);
+      return inspectVoucher(context, request, refusalsOnly);
     case "ledger":
       return inspectLedger(context, request);
     case "stock_item":
@@ -108,6 +113,7 @@ export async function inspect(
 async function inspectVoucher(
   { client, settings }: InspectContext,
   request: Extract<ChangeRequest, { target: "voucher" }>,
+  refusalsOnly: boolean,
 ): Promise<Inspection> {
   const { company } = request;
   let after: Voucher | null = null;
@@ -188,9 +194,11 @@ async function inspectVoucher(
         messages.push(...written.messages);
         after = written.voucher;
       }
-      if (!hasErrors(messages)) messages.push(...(await checkTax(client, company, after)));
+      if (!hasErrors(messages) && !refusalsOnly) {
+        messages.push(...(await checkTax(client, company, after)));
+      }
     }
-    if (!hasErrors(messages)) {
+    if (!hasErrors(messages) && !refusalsOnly) {
       const found = await duplicates(client, company, after, current?.tallyId);
       duplicate = found.length > 0;
       messages.push(...found);

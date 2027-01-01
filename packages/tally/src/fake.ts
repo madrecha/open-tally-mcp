@@ -249,6 +249,10 @@ export class FakeTally {
     registrationType: "Regular",
   };
   stockItems: FakeStockItem[] = [];
+  /** How each voucher type is numbered, by name; a test may change it. */
+  numbering: Record<string, string> = Object.fromEntries(
+    VOUCHER_TYPES.map(([name, , method]) => [name, method]),
+  );
   stockGroups: { masterId: number; name: string; parent: string }[] = [];
   units: FakeUnit[] = [];
   /** Identifiers of deleted vouchers, which Tally remembers. */
@@ -541,9 +545,9 @@ export class FakeTally {
       ).join("");
     } else if (type === "VoucherType") {
       items = VOUCHER_TYPES.map(
-        ([name, parent, numbering]) =>
+        ([name, parent]) =>
           `<VOUCHERTYPE NAME="${name}">${el("PARENT", parent)}` +
-          `${el("NUMBERINGMETHOD", numbering)}</VOUCHERTYPE>`,
+          `${el("NUMBERINGMETHOD", this.numbering[name]!)}</VOUCHERTYPE>`,
       ).join("");
     } else if (type === "Voucher") {
       items = this.vouchers
@@ -939,7 +943,7 @@ export class FakeTally {
       result.LASTVCHID = existing.masterId;
       return "";
     }
-    const automatic = VOUCHER_TYPES.find(([name]) => name === type)?.[2] === "Automatic";
+    const automatic = this.numbering[type] === "Automatic";
     const added = this.addVoucher({
       ...fields,
       date,
@@ -1012,7 +1016,11 @@ export class FakeTally {
 
     sentItems = sentItems.map((item) => this.#completeItem(item));
     const type = childText(node, "VOUCHERTYPENAME") || existing?.type || "";
-    const number = childText(node, "VOUCHERNUMBER") || existing?.number || "";
+    const automatic = (this.numbering[type] ?? "").startsWith("Automatic");
+    const number =
+      childText(node, "VOUCHERNUMBER") ||
+      existing?.number ||
+      (automatic ? String(this.vouchers.filter((v) => v.type === type).length + 1) : "");
     const header: Record<string, string> = { ...existing?.invoice?.header };
     const own = new Set([
       "DATE",
@@ -1041,7 +1049,9 @@ export class FakeTally {
     const duplicate = this.vouchers.some(
       (v) => v !== existing && v.type === type && number !== "" && v.number === number,
     );
-    const uncertain = kept ?? (duplicate || this.#uncertain(ledgers, items));
+    // As the real one: a sale or credit note with no number at all is marked uncertain.
+    const unnumbered = number === "" && (type === "Sales" || type === "Credit Note");
+    const uncertain = kept ?? (duplicate || unnumbered || this.#uncertain(ledgers, items));
     const invoice: FakeInvoice = {
       ledgers: sentLedgers.length > 0 ? sentLedgers : ledgers,
       items: sentItems.length > 0 ? sentItems : items,

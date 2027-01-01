@@ -19,6 +19,8 @@ let client: Client;
 beforeEach(async () => {
   h = harness();
   h.fake.addGstDemo();
+  // TallyPrime's usual numbering, so that an invoice needs no number here.
+  h.fake.numbering.Sales = h.fake.numbering["Credit Note"] = "Automatic (Manual Override)";
   const app = new Hono().route("/mcp", createMcpRoutes(h.core.context, { today: () => TODAY }));
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
   client = new Client({ name: "test", version: "1.0.0" });
@@ -279,6 +281,32 @@ describe("invoices", () => {
     expect(done.status).toBe("failed");
     expect(done.tallyResult?.message).toContain("changed in Tally");
     expect(imports(h.fake)).toBe(sent);
+  });
+
+  test("where Tally numbers by hand, a sale without a number warns, and is then uncertain", async () => {
+    h.fake.numbering.Sales = "Manual";
+    const saved = await ok("save_voucher", sale());
+    expect(saved).toContain("Add the invoice number (voucher_number)");
+    const draft = newest();
+    const done = await h.core.changes.approve(draft.id, draft.revision);
+    expect(done.tallyResult?.message).toContain("GST-uncertain");
+    expect(await ok("save_voucher", sale({ voucher_number: "S-2" }))).not.toContain(
+      "does not number",
+    );
+    // Purchases have the supplier's number, so ours may be empty.
+    const bought = sale({ type: "purchase", party: "Local Seller", ledger: "Purchase" });
+    expect(await ok("save_voucher", bought)).not.toContain("does not number");
+  });
+
+  test("approving searches Tally for repeats once, not again just before posting", async () => {
+    await ok("save_voucher", sale({ voucher_number: "S-1" }));
+    const draft = newest();
+    const searches = spyOn(TallyClient.prototype, "searchVouchers");
+    const done = await h.core.changes.approve(draft.id, draft.revision);
+    // One for the same entry and one for the same number.
+    expect(searches).toHaveBeenCalledTimes(2);
+    searches.mockRestore();
+    expect(done.status).toBe("posted");
   });
 
   test("an entry Tally marks GST-uncertain is not shown as simply saved", async () => {

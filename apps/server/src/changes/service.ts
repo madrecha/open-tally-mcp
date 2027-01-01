@@ -333,11 +333,12 @@ export class Changes implements ChangeService {
     };
   }
 
-  #inspect(request: ChangeRequest): Promise<Inspection> {
+  #inspect(request: ChangeRequest, options?: { refusalsOnly: boolean }): Promise<Inspection> {
     const { own } = this.deps;
     return inspect(
       { client: this.deps.tally().client, settings: this.deps.settings(), own },
       request,
+      options,
     );
   }
 
@@ -433,7 +434,7 @@ export class Changes implements ChangeService {
     const connection = this.deps.tally();
     const sent = connection.transport.writes;
     try {
-      const inspection = await this.#inspect(requestOf(stored));
+      const inspection = await this.#inspect(requestOf(stored), { refusalsOnly: true });
       const problem = hasErrors(inspection.messages)
         ? inspection.messages
             .filter((m) => m.level === "error")
