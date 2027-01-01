@@ -11,6 +11,7 @@ const facts: GstFacts = {
     SGST: { dutyHead: "sgst" },
     IGST: { dutyHead: "igst" },
     Sales: { taxability: "taxable", gstRate: "18" },
+    "Goods Sales": {},
     Purchases: {},
   },
   items: {
@@ -23,7 +24,12 @@ const facts: GstFacts = {
 
 type Tax = Partial<Record<"CGST" | "SGST" | "IGST", string>>;
 
-function sale(items: [string, string][], tax: Tax, extra: [string, string][] = []) {
+function sale(
+  items: [string, string][],
+  tax: Tax,
+  extra: [string, string][] = [],
+  ledger = "Goods Sales",
+) {
   const value = [...items, ...extra].reduce((sum, [, amount]) => sum + Number(amount), 0);
   const total = value + Object.values(tax).reduce((sum, amount) => sum + Number(amount), 0);
   return VoucherInputSchema.parse({
@@ -40,7 +46,7 @@ function sale(items: [string, string][], tax: Tax, extra: [string, string][] = [
       unit: "Nos",
       rate: amount,
       amount,
-      ledger: "Sales",
+      ledger,
       side: "credit",
     })),
   });
@@ -71,6 +77,13 @@ describe("GST check", () => {
     expect(check(mixed)).toBe("");
   });
 
+  test("the GST rate of the sales ledger wins over that of the item", () => {
+    const soap: [string, string][] = [["Soap", "100"]];
+    expect(check(sale(soap, { CGST: "2.50", SGST: "2.50" }))).toBe("");
+    expect(check(sale(soap, inState, [], "Sales"))).toBe("");
+    expect(check(sale(soap, { CGST: "2.50", SGST: "2.50" }, [], "Sales"))).toContain("18.00");
+  });
+
   test("the wrong tax for the states", () => {
     expect(check(sale([["Widget", "100"]], { IGST: "18" }))).toContain("within one state");
     const away = { partyState: "Gujarat" };
@@ -95,7 +108,7 @@ describe("GST check", () => {
       "could not be checked",
     );
     // With no rate of its own an item takes its ledger's.
-    expect(check(sale([["Mystery", "100"]], inState))).toBe("");
+    expect(check(sale([["Mystery", "100"]], inState, [], "Sales"))).toBe("");
     expect(check(sale([["Widget", "100"]], inState, [["Freight", "40"]]))).toContain('"Freight"');
     const noState = { partyState: undefined };
     expect(check(sale([["Widget", "100"]], inState), noState)).toContain("state of the party");

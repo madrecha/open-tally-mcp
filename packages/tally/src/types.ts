@@ -144,6 +144,11 @@ export interface VoucherDetail extends Omit<VoucherSummary, "lines"> {
    * item ledgers, which are in `voucher.items`.
    */
   voucher: Voucher | null;
+  /**
+   * On an invoice, Tally's own mark that GST details are missing or do not match, so that it is left
+   * out of GST returns. Tally stores it with the entry: correcting the masters later does not clear it.
+   */
+  gstUncertain?: boolean;
   /** Why it cannot. An entry with anything here must not be altered. */
   unsupported: string[];
   /**
@@ -320,6 +325,11 @@ export interface StockItemInfo {
 
 export interface StockItemDetail extends StockItemInfo {
   item: StockItem;
+  /**
+   * Whether the GST rate in force has a Cess row with a valuation type. Without one Tally marks the
+   * invoice GST-uncertain for good, so warn before posting. Absent: it has no GST rate of its own.
+   */
+  cessValuationSet?: boolean;
   /** Fields Tally holds a value for that `item` leaves out, in plain words. */
   unsupported: string[];
 }
@@ -341,14 +351,17 @@ export interface UnitInfo {
   /** Two units together, such as a box of ten. Not accepted on an entry here. */
   compound: boolean;
   decimalPlaces: number;
+  /**
+   * GST's code for the unit, such as "NOS-NUMBERS"; empty for none. Stock lines in a unit without
+   * one make the invoice GST-uncertain.
+   */
+  uqc: string;
 }
 
 /**
  * What the company has turned on, and its GST registration.
  *
- * Imported test invoices were marked GST-uncertain by Tally, and GSTR-1 gives the reason as "Cess
- * Valuation Type is invalid or not specified". The fix is not proven yet, so do not assume an
- * invoice is ready for returns. See docs/tally-notes.md for what has been established since.
+ * Whether an invoice is ready for returns depends on its masters: see `cessValuationSet` and `uqc`.
  */
 export interface CompanyTaxInfo {
   gst: boolean;
@@ -372,6 +385,11 @@ export interface LedgerTaxInfo {
   taxability?: Taxability;
   /** Total percent, from a sales or purchase ledger. */
   gstRate?: string;
+  /**
+   * Whether the GST rate in force has a Cess row with a valuation type. Without one Tally marks the
+   * invoice GST-uncertain for good, so warn before posting. Absent: it has no GST rate of its own.
+   */
+  cessValuationSet?: boolean;
   hsn?: string;
   /** Of a party. */
   state?: string;

@@ -35,7 +35,7 @@ export interface GstFacts {
   placeOfSupply?: string | undefined;
   /** By ledger name, for every ledger of the voucher. A missing one counts as unknown. */
   ledgers: Readonly<Record<string, GstLedgerFact>>;
-  /** By stock item name. An item with nothing here takes what its ledger says. */
+  /** By stock item name. Used only where the ledger of the stock line has no GST details. */
   items: Readonly<Record<string, GstRateFact>>;
 }
 
@@ -106,8 +106,9 @@ export function checkGst(voucher: Voucher, facts: GstFacts): ValidationMessage[]
     }
   }
   for (const item of voucher.items ?? []) {
-    const own = lookup(facts.items, item.item);
-    const fact = known(own) ? own : lookup(facts.ledgers, item.ledger);
+    // Seen in Tally: the GST details of the sales or purchase ledger win over those of the item.
+    const ofLedger = lookup(facts.ledgers, item.ledger);
+    const fact = known(ofLedger) ? ofLedger : lookup(facts.items, item.item);
     addValue(rateOf(fact), item.item, signed(item.side, item.amountPaise));
   }
 
