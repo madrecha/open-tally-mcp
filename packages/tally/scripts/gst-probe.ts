@@ -21,6 +21,7 @@ if (process.env.OTM_REAL_TALLY !== "1" || !company) {
   console.error("Refused: set OTM_REAL_TALLY=1 and provide .local/test-company.txt.");
   process.exit(2);
 }
+// A request Tally cannot parse opens a box and is never answered, so give up rather than hang.
 const client = new TallyClient({
   port: Number(process.env.TALLY_PORT ?? 9000),
   timeoutMs: 45_000,
@@ -42,8 +43,12 @@ function check(label: string, ok: boolean): void {
 
 // --- requests --------------------------------------------------------------
 
+// Tally computes everything in the period whatever the filter, so the period is one month.
+// Education mode takes voucher dates on the 1st, 2nd and 31st only.
 const MONTH = { from: "2025-12-01", to: "2025-12-31" };
 const DAY = "2025-12-01";
+// Both ledger lists: invoices are written with LEDGERENTRIES, while the package reads ALLLEDGERENTRIES,
+// which also holds the sales or purchase ledger of stock lines.
 const VOUCHER_FETCH = "*,ALLLEDGERENTRIES.*,LEDGERENTRIES.*,ALLINVENTORYENTRIES.*";
 
 /** Every text placed in `filter` must go through `tdlString`: a bad formula stops Tally. */
@@ -60,6 +65,7 @@ async function read(type: string, fetch: string, filter?: string): Promise<strin
   );
 }
 
+// Counts, not a success flag: a failed import is CREATED 0 with EXCEPTIONS, often with no reason.
 async function send(id: "All Masters" | "Vouchers", message: string) {
   const out = await client.transport.send(importRequest(id, company, message), { write: true });
   const count = (tag: string) => Number(new RegExp(`<${tag}>\\s*(\\d+)`).exec(out)?.[1] ?? 0);
@@ -89,10 +95,12 @@ const state: State = (await stateFile.exists())
   : { vouchers: [], masters: [] };
 const save = () => Bun.write(".local/gst-probe-state.json", JSON.stringify(state));
 
+// Units alone drop the hyphen: Tally answers BAD UNIT NAME to OTM-TEST.
 const ours = (kind: Kind, name: string) =>
   name.startsWith("OTM-TEST") || (kind === "UNIT" && name.startsWith("OTMTEST"));
 
 async function master(kind: Kind, name: string, body: string, action = "Create") {
+  // Noted before it is sent, so that an interrupted run can still remove it.
   if (!ours(kind, name)) throw new Error("A test master must carry the test prefix.");
   if (!state.masters.some((m) => m.kind === kind && m.name === name)) {
     state.masters.push({ kind, name });
@@ -129,6 +137,8 @@ const address = (node: XmlNode, type: string, action: "Alter" | "Delete") =>
   `TAGVALUE="${childText(node, "MASTERID").trim()}" VCHTYPE="${type}" ACTION="${action}">`;
 
 async function clean(): Promise<void> {
+  // Vouchers first: a ledger, item or unit in use cannot be deleted. The masters then go in the
+  // order of who uses whom.
   for (const entry of state.vouchers.toReversed()) {
     const { node } = await fetchVoucher(entry.remoteId);
     if (node) {
@@ -159,22 +169,26 @@ async function clean(): Promise<void> {
     ["STOCKGROUP", "StockGroup"],
     ["UNIT", "Unit"],
   ] as const;
-  let left = 0;
+  // Noted names too: a refused master is not in any collection but can be deleted by name.
   for (const [kind] of kinds) {
-    // Noted names too: a refused master is not in any collection but can be deleted by name.
     for (const m of state.masters.filter((x) => x.kind === kind)) await deleteMaster(kind, m.name);
   }
+  // Keep noting what is still there. Tally once refused to delete a unit that nothing used.
+  const still: State["masters"] = [];
   for (const [kind, type] of kinds) {
-    left += collectionItems(await read(type, "NAME", prefix), kind).length;
+    for (const node of collectionItems(await read(type, "NAME", prefix), kind)) {
+      still.push({ kind, name: node.attrs.NAME ?? childText(node, "NAME") });
+    }
   }
-  if (left === 0) state.masters = [];
+  state.masters = still;
   await save();
   check("no test vouchers left", state.vouchers.length === 0);
-  check("no test masters left", left === 0);
+  check("no test masters left", still.length === 0);
 }
 
 // --- company ---------------------------------------------------------------
 
+// The first two digits of a GSTIN, needed to make one up that matches the party's state.
 const STATE_CODES: Record<string, string> = {
   "Jammu & Kashmir": "01",
   "Himachal Pradesh": "02",
@@ -218,6 +232,13 @@ function gstin(state: string): string {
 // --- probe -----------------------------------------------------------------
 
 type Type = "Sales" | "Purchase" | "Credit Note" | "Debit Note";
+/**
+ * GSTR-1 reports "Cess Valuation Type is invalid or not specified" unless the master that gives a
+ * line its GST rate has a Cess row with a valuation type. This is what Tally itself writes; the
+ * `&#4;` is part of the value, so it must not go through `escapeXml`, which would turn it into
+ * text. The words without it are not accepted.
+ */
+const NOT_APPLICABLE = "&#4; Not Applicable";
 const UNIT = "OTMTESTNos";
 const GROUP = "OTM-TEST Group";
 const ITEM = "OTM-TEST Item A";
@@ -240,6 +261,9 @@ const flagged = (debit: boolean) => `<ISDEEMEDPOSITIVE>${debit ? "Yes" : "No"}</
 const amount = (debit: boolean, paise: number) =>
   `<AMOUNT>${money(debit ? -paise : paise)}</AMOUNT>`;
 
+// One stock line. Its ledger goes in ACCOUNTINGALLOCATIONS, without which the import fails.
+// ISDEEMEDPOSITIVE is always sent: stock moves by this flag and not by the amount's sign, and a
+// sale without it adds to stock. Batches are left for Tally to fill in.
 function stockEntry(
   item: string,
   qty: number,
@@ -273,7 +297,13 @@ function invoice(spec: Invoice, states: { home: string; other: string }, number:
         ["OTM-TEST SGST", 2050],
       ];
   const lines: Line[] = [
-    ...(stock ? [] : [{ ledger, debit, paise: 29_999 }]),
+    // Without stock the ledger gives the GST rate, so there is one ledger for each rate.
+    ...(stock
+      ? []
+      : [
+          { ledger: `${ledger} 18`, debit, paise: 20_000 },
+          { ledger: `${ledger} 5`, debit, paise: 9999 },
+        ]),
     ...taxes.map(([name, paise]) => ({ ledger: name, debit, paise })),
     { ledger: "OTM-TEST Round Off", debit, paise: 1 },
   ];
@@ -283,6 +313,7 @@ function invoice(spec: Invoice, states: { home: string; other: string }, number:
   const bill =
     `<BILLALLOCATIONS.LIST>${tag("NAME", number)}<BILLTYPE>New Ref</BILLTYPE>` +
     `${amount(!debit, 34_100)}</BILLALLOCATIONS.LIST>`;
+  // Place of supply decides CGST and SGST against IGST. A purchase is supplied to our own state.
   const header =
     `<STATENAME>${escapeXml(partyState)}</STATENAME><COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE>` +
     "<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>" +
@@ -291,7 +322,8 @@ function invoice(spec: Invoice, states: { home: string; other: string }, number:
     "<NARRATION>OTM-TEST start</NARRATION>" +
     (type === "Sales"
       ? ""
-      : `<REFERENCE>OTM-TEST-REF</REFERENCE><REFERENCEDATE>${dates(DAY)}</REFERENCEDATE>`);
+      : // The supplier's or original invoice. A number used twice is reported as uncertain.
+        `${tag("REFERENCE", `${number}-R`)}<REFERENCEDATE>${dates(DAY)}</REFERENCEDATE>`);
   return (
     `<VOUCHER REMOTEID="${remoteIdOf(spec.key)}" VCHTYPE="${type}" ACTION="Create">` +
     `<DATE>${dates(DAY)}</DATE>${tag("VOUCHERTYPENAME", type)}${tag("VOUCHERNUMBER", number)}` +
@@ -316,6 +348,10 @@ async function post(key: string, type: Type, xml: string) {
   const result = await send("Vouchers", xml);
   return { remoteId, result, ...(await fetchVoucher(remoteId)) };
 }
+
+const certain = (node: XmlNode | undefined) =>
+  childText(node, "VCHGSTSTATUSISUNCERTAIN") === "No" &&
+  childText(node, "VCHGSTSTATUSISINCLUDED") === "Yes";
 
 const filled = (node: XmlNode | undefined, name: string) =>
   children(node, name).filter((e) => e.children.length > 0);
@@ -344,13 +380,21 @@ async function probe(): Promise<void> {
   if (!STATE_CODES[home]) throw new Error("The probe does not know the company's state.");
   const states = { home, other: home === "Karnataka" ? "Maharashtra" : "Karnataka" };
 
-  check(
-    "a unit can be created",
-    (await master("UNIT", UNIT, "<ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>2</DECIMALPLACES>"))
-      .created === 1,
-  );
+  // The UQC (GST's code for the unit) is left out at first, to show what that does. The empty
+  // list also clears it on a unit an interrupted run left behind.
+  const unit = (uqc: string) =>
+    master(
+      "UNIT",
+      UNIT,
+      "<ISSIMPLEUNIT>Yes</ISSIMPLEUNIT><DECIMALPLACES>2</DECIMALPLACES>" +
+        `<REPORTINGUQCDETAILS.LIST>${uqc}</REPORTINGUQCDETAILS.LIST>`,
+    );
+  const made_ = await unit("");
+  check("a unit can be created", made_.created + made_.altered === 1);
   await master("STOCKGROUP", GROUP, `${nameList(GROUP)}<PARENT/>`);
-  const rates = (rate: number) =>
+  // Dated GST rates as Tally holds them: CGST and SGST are half the IGST rate each. A list of dated
+  // records is replaced as a whole on alter. No State Cess row is needed.
+  const rates = (rate: number, cess = true) =>
     "<GSTDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM><TAXABILITY>Taxable</TAXABILITY>" +
     "<SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS><STATEWISEDETAILS.LIST>" +
     "<STATENAME>&#4; Any</STATENAME>" +
@@ -368,16 +412,24 @@ async function probe(): Promise<void> {
           `<GSTRATE> ${r}</GSTRATE></RATEDETAILS.LIST>`,
       )
       .join("") +
+    (cess
+      ? "<RATEDETAILS.LIST><GSTRATEDUTYHEAD>Cess</GSTRATEDUTYHEAD>" +
+        `<GSTRATEVALUATIONTYPE>${NOT_APPLICABLE}</GSTRATEVALUATIONTYPE></RATEDETAILS.LIST>`
+      : "") +
     "</STATEWISEDETAILS.LIST></GSTDETAILS.LIST>";
+  /** What makes a master give a certain line: dated rates with the Cess row, and HSN. */
+  const gstOf = (supply: string, rate: number, hsn: string, cess = true) =>
+    `<GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE><GSTTYPEOFSUPPLY>${supply}</GSTTYPEOFSUPPLY>` +
+    `${rates(rate, cess)}<HSNDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM>` +
+    `<HSNCODE>${hsn}</HSNCODE><SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS>` +
+    "</HSNDETAILS.LIST>";
   const item = (name: string, rate: number, hsn: string, opening: string) =>
     master(
       "STOCKITEM",
       name,
       `${nameList(name)}<PARENT>${GROUP}</PARENT><BASEUNITS>${UNIT}</BASEUNITS>` +
-        "<GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE><GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>" +
-        `${rates(rate)}<HSNDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM>` +
-        `<HSNCODE>${hsn}</HSNCODE><SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS>` +
-        `</HSNDETAILS.LIST>${opening}`,
+        gstOf("Goods", rate, hsn) +
+        opening,
     );
   await item(
     ITEM,
@@ -389,11 +441,23 @@ async function probe(): Promise<void> {
   await item(OTHER_ITEM, 5, "100630", "");
   check("opening stock reads back", (await stockHeld()) === 10);
 
+  // Stock lines take their GST from the sales or purchase ledger if it has details of its own, and
+  // only otherwise from the item. So the master to correct is whichever of the two is used.
   const ledger = (name: string, parent: string, extra = "") =>
     master("LEDGER", name, `${nameList(name)}${tag("PARENT", parent)}${extra}`);
   await ledger("OTM-TEST Sales", "Sales Accounts");
   await ledger("OTM-TEST Purchase", "Purchase Accounts");
+  // The two above have no GST details, so stock lines take them from the item, which lets one
+  // invoice carry two rates.
+  for (const [side, parent] of [
+    ["Sales", "Sales Accounts"],
+    ["Purchase", "Purchase Accounts"],
+  ] as const) {
+    await ledger(`OTM-TEST ${side} 18`, parent, gstOf("Services", 18, "998311"));
+    await ledger(`OTM-TEST ${side} 5`, parent, gstOf("Services", 5, "996311"));
+  }
   await ledger("OTM-TEST Round Off", "Indirect Expenses");
+  // Tax ledgers need only their duty head; the amounts are the caller's.
   for (const [name, head] of [
     ["CGST", "CGST"],
     ["SGST", "SGST/UTGST"],
@@ -422,15 +486,31 @@ async function probe(): Promise<void> {
     );
   }
 
-  // Every kind, with and without stock lines, in the state; with stock lines also outside it.
+  // A unit without a UQC leaves stock lines uncertain. The flag is stored with the voucher, so
+  // correcting the master changes nothing until the voucher is sent again without GST details.
+  const early: Invoice = { key: "nouqc", type: "Sales", far: false, stock: true };
+  const before_ = await post("nouqc", "Sales", invoice(early, states, "OTM-TEST-U"));
+  check("stock in a unit without a UQC is GST-uncertain", !certain(before_.node));
+  await unit(
+    "<APPLICABLEFROM>20250401</APPLICABLEFROM><REPORTINGUQCNAME>NOS-NUMBERS</REPORTINGUQCNAME>",
+  );
+  check(
+    "correcting the unit leaves the imported invoice uncertain",
+    !certain((await fetchVoucher(before_.remoteId)).node),
+  );
+  await send("Vouchers", invoice(early, states, "OTM-TEST-U"));
+  check("sending it again then clears it", certain((await fetchVoucher(before_.remoteId)).node));
+
+  // Every kind, with and without stock lines, in the state and outside it.
+  // certain() is the flag pair Tally stores: not uncertain, and included in the return.
   let n = 0;
-  let uncertain = 0;
   const types: Type[] = ["Sales", "Purchase", "Credit Note", "Debit Note"];
   const kinds = types.flatMap((type) =>
     [
       { stock: true, far: false },
       { stock: false, far: false },
       { stock: true, far: true },
+      { stock: false, far: true },
     ].map((k) => ({ type, ...k })),
   );
   for (const kind of kinds) {
@@ -447,7 +527,7 @@ async function probe(): Promise<void> {
         childText(node, "PERSISTEDVIEW") === "Invoice Voucher View",
     );
     if (!node) continue;
-    if (childText(node, "VCHGSTSTATUSISUNCERTAIN") === "Yes") uncertain++;
+    check(`${label}: not GST-uncertain`, certain(node));
     check(
       `${label}: stock lines and batches filled in`,
       filled(node, "ALLINVENTORYENTRIES.LIST").length === (kind.stock ? 2 : 0) &&
@@ -459,16 +539,32 @@ async function probe(): Promise<void> {
     check(
       `${label}: ledger lines include the sales or purchase ledger, and balance`,
       read_.totalPaise === 34_100 &&
-        read_.lines.some((l) => /^OTM-TEST (Sales|Purchase)$/.test(l.ledger)) &&
+        read_.lines.some((l) => /^OTM-TEST (Sales|Purchase)( \d+)?$/.test(l.ledger)) &&
         read_.lines.reduce((s, l) => s + (l.side === "debit" ? 1 : -1) * l.amountPaise, 0) === 0,
     );
-    check(`${label}: the current parser refuses to edit it`, read_.voucher === null);
     check(
       `${label}: the bill reads back`,
       read_.lines.some((l) => l.bills?.length === 1),
     );
   }
-  console.log(`      marked GST-uncertain: ${uncertain} of ${kinds.length}`);
+  // Controls, so that a pass above means something.
+  // The same invoice from a ledger whose rates lack the Cess row, and a number used twice.
+  await ledger("OTM-TEST Sales No Cess", "Sales Accounts", gstOf("Goods", 18, "847130", false));
+  const oneLine = (key: string, number: string) =>
+    invoice({ key, type: "Sales", far: false, stock: true }, states, number);
+  const noCess = await post(
+    "nocess",
+    "Sales",
+    oneLine("nocess", "OTM-TEST-NC").replaceAll(">OTM-TEST Sales<", ">OTM-TEST Sales No Cess<"),
+  );
+  check("a rate without a Cess valuation type is GST-uncertain", !certain(noCess.node));
+  const twice = await post("twice", "Sales", oneLine("twice", "OTM-TEST-P1"));
+  check("a voucher number used twice is GST-uncertain", !certain(twice.node));
+  // GSTR-1 lists both as duplicates, but the flag on the first one does not change.
+  check(
+    "the flag of the one that had the number first does not change",
+    certain((await fetchVoucher(remoteIdOf("p1"))).node),
+  );
 
   // Alter: sent back as exported, three times, then only a header field, then rebuilt.
   const spec: Invoice = { key: "alter", type: "Sales", far: false, stock: true };
@@ -479,12 +575,15 @@ async function probe(): Promise<void> {
   );
   let now = await post("alter", "Sales", described);
   const remoteId = now.remoteId;
+  // BATCHID is Tally's own and changes on every save, so it is left out of the comparison.
   const shape = (node: XmlNode | undefined) =>
     JSON.stringify(
       ["ALLINVENTORYENTRIES.LIST", "LEDGERENTRIES.LIST"].map((name) => filled(node, name)),
     ).replace(/"name":"BATCHID"[^}]*/g, "");
   const first = shape(now.node);
   const open = address(now.node!, "Sales", "Alter");
+  // Three times, because some details are lost only on every other alter. ALLLEDGERENTRIES is removed:
+  // it repeats LEDGERENTRIES, and Tally refuses it on an invoice.
   for (let i = 1; i <= 3; i++) {
     const inner = now.raw
       .slice(now.raw.indexOf(">") + 1, now.raw.lastIndexOf("</VOUCHER>"))
@@ -508,6 +607,7 @@ async function probe(): Promise<void> {
     "an alter with only a header field keeps all lines",
     shape(now.node) === first && childText(now.node, "NARRATION") === "OTM-TEST header",
   );
+  // Rebuilt from our own fields: whatever they cannot express is gone afterwards.
   await send("Vouchers", invoice(spec, states, "OTM-TEST-A1").replace(/^<VOUCHER [^>]*>/, open));
   now = { ...now, ...(await fetchVoucher(remoteId)) };
   check(
@@ -556,6 +656,7 @@ async function probe(): Promise<void> {
     plain("qty").replace(`<RATE>100.00/`, "<RATE>70.00/"),
   );
   check("quantity x rate is not checked against the amount", unmatched.result.created === 1);
+  // Tally keeps a refused import in its Import Exceptions; clean() removes it by REMOTEID.
   const refused = await post(
     "noalloc",
     "Sales",

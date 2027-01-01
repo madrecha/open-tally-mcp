@@ -249,6 +249,8 @@ by import: how entries made on Tally's screens behave under these alters was not
   `CLOSINGBALANCE`, `CLOSINGRATE` and `CLOSINGVALUE` followed purchases, sales and both kinds of note. `MASTERID`
   must be fetched by name.
 - An item, unit or stock group in use answers "Cannot be deleted!".
+- Once, a test unit answered "Cannot be deleted!" although no item or voucher used it, through several tries and
+  without a restart; it went after another probe run had used and removed it. Cause not found.
 
 ```xml
 <STOCKITEM NAME="OTM-TEST Item" ACTION="Create">
@@ -261,6 +263,9 @@ by import: how entries made on Tally's screens behave under these alters was not
       <!-- also CGST and SGST/UTGST, each half the rate -->
       <RATEDETAILS.LIST><GSTRATEDUTYHEAD>IGST</GSTRATEDUTYHEAD>
         <GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE> 18</GSTRATE></RATEDETAILS.LIST>
+      <!-- needed, or invoices are GST-uncertain -->
+      <RATEDETAILS.LIST><GSTRATEDUTYHEAD>Cess</GSTRATEDUTYHEAD>
+        <GSTRATEVALUATIONTYPE>&#4; Not Applicable</GSTRATEVALUATIONTYPE></RATEDETAILS.LIST>
     </STATEWISEDETAILS.LIST></GSTDETAILS.LIST>
   <HSNDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM><HSNCODE>847130</HSNCODE>
     <SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>
@@ -268,6 +273,9 @@ by import: how entries made on Tally's screens behave under these alters was not
   <OPENINGVALUE>-1000.00</OPENINGVALUE>
 </STOCKITEM>
 ```
+
+A sales or purchase ledger takes the same `GSTAPPLICABLE`, `GSTTYPEOFSUPPLY`, `GSTDETAILS.LIST` and
+`HSNDETAILS.LIST`. The item's unit needs a UQC: see below.
 
 ### Invoices: smallest accepted forms
 
@@ -357,19 +365,46 @@ purchase ledger and the supplier. Without stock, drop the stock line, add the le
 Refused with `EXCEPTIONS` (often with no reason): unbalanced entry, unknown item ("does not exist!"), stock line
 without a ledger, `ALLLEDGERENTRIES.LIST` on an invoice.
 
-### GST-uncertain: unresolved
+### GST-uncertain: what causes it and what clears it
 
-Every imported invoice read back `VCHGSTSTATUSISUNCERTAIN` `Yes` and `VCHGSTSTATUSISINCLUDED` `No`, while invoices
-already in the books read `No` and `Yes`. Sending the party's GSTIN, state and place of supply, consignee fields, the
-company's registration, item or ledger rates and HSN, a UQC on the unit, override fields on the lines, or altering
-again did not change it. The reason was not found over XML: look at one imported invoice under GSTR-1 in Tally.
+Tally stores `VCHGSTSTATUSISUNCERTAIN` and `VCHGSTSTATUSISINCLUDED` with the voucher when it is imported. With the
+masters below, all four kinds, with and without stock, in-state and inter-state, read `No` and `Yes`. The voucher XML
+needs nothing extra.
+
+| Cause | Fix | Checked |
+|---|---|---|
+| The master giving the line its rate has no Cess row with a valuation type. GSTR-1: "Cess Valuation Type is invalid or not specified" | A `Cess` row with `GSTRATEVALUATIONTYPE` `&#4; Not Applicable` in its `GSTDETAILS.LIST` | `Based on Value` also works; the words `Not Applicable` without `&#4;` do not. No State Cess row is needed. Rows sent only on the voucher line have no effect |
+| Stock line in a unit with no UQC (reporting unit) | `REPORTINGUQCDETAILS.LIST` on the unit | Seen over XML; the reason was not read on screen |
+| A voucher number used twice. GSTR-1: "Duplicate Voucher No./Document No." | A number not used before | GSTR-1 lists both, but over XML only the later one reads uncertain |
+
+- **Which master:** stock lines take their GST from the sales or purchase ledger if it has GST details of its own,
+  and otherwise from the item (`GSTSOURCETYPE` on the line says which). A ledger line takes it from its ledger.
+- `&#4;` is part of the value. Write it as a fixed piece of XML: `escapeXml` would turn it into text. Read back, our
+  parser shows `Not Applicable`.
+- **Correcting a master does not change invoices already imported.** Neither does an alter of the header, or sending
+  the lines back as exported. Sending the lines **without** their GST details (`RATEDETAILS.LIST` and the
+  `GSTOVRDN…`, `GSTSOURCETYPE`, `HSN…` fields) made Tally fill them again and cleared the flag. That also drops any
+  override someone made on a line.
+- To warn before posting, read the master that will be used: in `GSTDETAILS.LIST` in force on the date, the `Cess`
+  row of `STATEWISEDETAILS.LIST` needs a `GSTRATEVALUATIONTYPE`; for stock, the unit needs a `REPORTINGUQCNAME` in
+  `REPORTINGUQCDETAILS.LIST`. After posting, read the two flags.
+
+A unit with its UQC (`Nos` is an example; the test unit is `OTMTESTNos`):
+
+```xml
+<UNIT NAME="Nos" ACTION="Create"><NAME>Nos</NAME><ISSIMPLEUNIT>Yes</ISSIMPLEUNIT>
+  <DECIMALPLACES>2</DECIMALPLACES>
+  <REPORTINGUQCDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM>
+    <REPORTINGUQCNAME>NOS-NUMBERS</REPORTINGUQCNAME></REPORTINGUQCDETAILS.LIST>
+</UNIT>
+```
 
 ### Read back
 
 - `AllLedgerEntries` (and so the report search and statements) includes the sales or purchase ledger of stock lines,
   summed into one line per ledger.
 - A voucher export with `*` holds both `LEDGERENTRIES.LIST` and, when fetched, `ALLLEDGERENTRIES.LIST`, plus
-  `ALLINVENTORYENTRIES.LIST`. `voucherDetail` reads the lines correctly and refuses to edit every invoice.
+  `ALLINVENTORYENTRIES.LIST`. `voucherDetail` reads the ledger lines and bills correctly.
 
 ### Alter and delete
 
@@ -390,6 +425,6 @@ and the ledger in `ACCOUNTINGALLOCATIONS.LIST` may have to have "inventory value
 ## Still open
 
 - Licensed TallyPrime: ordinary dates, and whether anything above differs.
-- Why imported invoices are GST-uncertain, and stock behaviour where accounts are integrated.
+- Stock behaviour where accounts are integrated with inventory.
 - A company with no company open, several companies open, or a security password.
 - Other releases of TallyPrime.
