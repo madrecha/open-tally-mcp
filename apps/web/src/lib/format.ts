@@ -2,10 +2,13 @@ import {
   checkBalance,
   type Draft,
   formatMoney,
+  isInvoice,
   ledgerPostings,
   type LogEntry,
   type Mode,
   type Operation,
+  partySide,
+  type Voucher,
   type VoucherType,
 } from "@otm/shared";
 
@@ -35,6 +38,55 @@ export const VOUCHER_TYPE_LABELS: Record<VoucherType, string> = {
   credit_note: "Credit note",
   debit_note: "Debit note",
 };
+
+/** What `reference` and `referenceDate` mean for each kind of invoice. */
+export function referenceLabels(type: string): { number: string; date: string } {
+  if (type === "purchase") {
+    return { number: "Supplier invoice number", date: "Supplier invoice date" };
+  }
+  if (type === "credit_note" || type === "debit_note") {
+    return { number: "Original invoice number", date: "Original invoice date" };
+  }
+  return { number: "Reference", date: "Reference date" };
+}
+
+export const SUPPLY_TYPE_LABELS = { goods: "Goods", services: "Services" } as const;
+
+export const TAXABILITY_LABELS = {
+  taxable: "Taxable",
+  exempt: "Exempt",
+  nil_rated: "Nil rated",
+  non_gst: "Non-GST",
+} as const;
+
+/** The invoice total for an invoice, else the total of the debit side. In paise. */
+export function voucherAmount(voucher: Voucher): number {
+  const { type, party } = voucher;
+  if (isInvoice(type) && party) {
+    const side = partySide(type);
+    const wanted = party.ledger.toLowerCase();
+    return voucher.lines
+      .filter((line) => line.ledger.toLowerCase() === wanted)
+      .reduce((sum, line) => sum + (line.side === side ? 1 : -1) * line.amountPaise, 0);
+  }
+  return checkBalance(ledgerPostings(voucher)).debitPaise;
+}
+
+/** Who and what an entry is about: the party and items of an invoice, else its ledgers. */
+export function voucherSubject(voucher: Voucher): string {
+  const items = (voucher.items ?? []).map((item) => item.item);
+  if (voucher.party) {
+    const rest = items.length
+      ? items
+      : ledgerPostings(voucher)
+          .map((line) => line.ledger)
+          .slice(1);
+    return `${voucher.party.ledger}: ${[...new Set(rest)].join(", ")}`;
+  }
+  return ledgerPostings(voucher)
+    .map((line) => line.ledger)
+    .join(", ");
+}
 
 export const OPERATION_LABELS: Record<Operation, string> = {
   create: "New",
@@ -103,10 +155,8 @@ export function describeDraft(draft: Draft): string {
   if (draft.target !== "voucher") return (draft.after ?? draft.before)?.name ?? "";
   const voucher = draft.after ?? draft.before;
   if (!voucher) return "";
-  const postings = ledgerPostings(voucher);
-  const total = formatMoney(checkBalance(postings).debitPaise);
-  const ledgers = postings.map((line) => line.ledger).join(", ");
-  return `${formatDate(voucher.date)} · ₹${total} · ${ledgers}`;
+  const total = formatMoney(voucherAmount(voucher));
+  return `${formatDate(voucher.date)} · ₹${total} · ${voucherSubject(voucher)}`;
 }
 
 export const notInTally = (draft: Draft): boolean =>

@@ -103,8 +103,8 @@ const set = (field: Field, value: string | number | null) =>
     </section>
 
     <p class="muted">
-      GST sales and purchase entries, and adding or changing stock items, are not available yet.
-      Your AI app must be connected first: see <router-link to="/connect">Connect</router-link>.
+      Give the GST amounts yourself: they are checked, not worked out for you. Your AI app must be
+      connected first: see <router-link to="/connect">Connect</router-link>.
     </p>
   </q-page>
 </template>

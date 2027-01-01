@@ -3,8 +3,9 @@
 import type { Entry, Ledger, Operation, StockItem, Target } from "@otm/shared";
 import { computed } from "vue";
 
-import { diffLedger, diffVoucher } from "../lib/diff.ts";
+import { diffMaster, diffVoucher } from "../lib/diff.ts";
 import LedgerView from "./LedgerView.vue";
+import StockItemView from "./StockItemView.vue";
 import VoucherView from "./VoucherView.vue";
 
 const props = defineProps<{
@@ -14,68 +15,58 @@ const props = defineProps<{
   after: Entry | null;
 }>();
 
-const vouchers = computed(() => {
-  const before = props.before && "lines" in props.before ? props.before : null;
-  const after = props.after && "lines" in props.after ? props.after : null;
-  return { before, after, diff: before && after ? diffVoucher(before, after) : null };
-});
-const ledgers = computed(() => {
-  const ledger = props.target === "ledger";
-  const before = ledger ? (props.before as Ledger | null) : null;
-  const after = ledger ? (props.after as Ledger | null) : null;
-  return { before, after, changed: before && after ? diffLedger(before, after) : [] };
-});
-
-/** Shown as plain fields until stock items have a view of their own. */
-const stockFields = (entry: Entry | null): [string, string][] =>
-  props.target !== "stock_item" || !entry
-    ? []
-    : Object.entries(entry as StockItem).map(([field, value]) => [
-        field,
-        typeof value === "string" ? value : JSON.stringify(value),
-      ]);
-
 const headings = computed(() => ({
   before: props.operation === "delete" ? "This will be deleted from Tally" : "Before",
   after: props.operation === "create" ? "New entry" : "After",
 }));
+
+const diff = computed(() => {
+  const { before, after } = props;
+  return before && after && "lines" in before && "lines" in after
+    ? diffVoucher(before, after)
+    : null;
+});
+// A ledger and a stock item can look alike, so the target says which it is.
+function changedFields<T extends object>(target: Target): (keyof T)[] {
+  const { before, after } = props;
+  if (!before || !after || props.target !== target) return [];
+  return diffMaster(before as T, after as T);
+}
+const ledgerChanged = computed(() => changedFields<Ledger>("ledger"));
+const itemChanged = computed(() => changedFields<StockItem>("stock_item"));
+
+const sides = computed(() =>
+  (["before", "after"] as const).flatMap((side) => {
+    const entry = props[side];
+    if (!entry) return [];
+    return [
+      {
+        side,
+        heading: headings.value[side],
+        voucher: "lines" in entry ? entry : null,
+        ledger: props.target === "ledger" ? (entry as Ledger) : null,
+        item: props.target === "stock_item" ? (entry as StockItem) : null,
+      },
+    ];
+  }),
+);
 </script>
 
 <template>
   <div class="change" :class="{ 'change--two': before && after }">
-    <section v-if="before" class="change__side">
-      <h4>{{ headings.before }}</h4>
+    <section v-for="shown in sides" :key="shown.side" class="change__side">
+      <h4 :class="{ 'sr-only': shown.side === 'after' && !before }">{{ shown.heading }}</h4>
       <VoucherView
-        v-if="vouchers.before"
-        :voucher="vouchers.before"
-        :caption="headings.before"
-        :changed="vouchers.diff?.header"
-        :marks="vouchers.diff?.before"
+        v-if="shown.voucher"
+        :voucher="shown.voucher"
+        :caption="shown.heading"
+        :changed="diff?.header"
+        :marks="diff?.[shown.side]"
+        :item-marks="diff?.items[shown.side]"
+        :item-ledger-marks="diff?.itemLedgers[shown.side]"
       />
-      <LedgerView v-else-if="ledgers.before" :ledger="ledgers.before" :changed="ledgers.changed" />
-      <dl v-else class="facts">
-        <template v-for="[field, value] in stockFields(props.before)" :key="field">
-          <dt>{{ field }}</dt>
-          <dd>{{ value }}</dd>
-        </template>
-      </dl>
-    </section>
-    <section v-if="after" class="change__side">
-      <h4 :class="{ 'sr-only': !before }">{{ headings.after }}</h4>
-      <VoucherView
-        v-if="vouchers.after"
-        :voucher="vouchers.after"
-        :caption="headings.after"
-        :changed="vouchers.diff?.header"
-        :marks="vouchers.diff?.after"
-      />
-      <LedgerView v-else-if="ledgers.after" :ledger="ledgers.after" :changed="ledgers.changed" />
-      <dl v-else class="facts">
-        <template v-for="[field, value] in stockFields(props.after)" :key="field">
-          <dt>{{ field }}</dt>
-          <dd>{{ value }}</dd>
-        </template>
-      </dl>
+      <LedgerView v-else-if="shown.ledger" :ledger="shown.ledger" :changed="ledgerChanged" />
+      <StockItemView v-else-if="shown.item" :item="shown.item" :changed="itemChanged" />
     </section>
   </div>
 </template>

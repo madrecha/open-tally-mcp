@@ -4,7 +4,7 @@
  */
 import type { LockedLedger, Voucher } from "@otm/shared";
 
-import { type LineForm, toVoucherForm } from "./voucherForm.ts";
+import { type LineForm, partyLineAt, toLineForm } from "./voucherForm.ts";
 
 export const LOCKED_REASON =
   "It holds details, such as GST rates, that would be lost. Change it in Tally if it is wrong.";
@@ -20,8 +20,8 @@ export interface Lock {
 const name = (ledger: string): string => ledger.trim().toLowerCase();
 
 const same = (a: LineForm, b: LineForm): boolean =>
-  JSON.stringify([name(a.ledger), a.debit, a.credit, a.bank, a.bills]) ===
-  JSON.stringify([name(b.ledger), b.debit, b.credit, b.bank, b.bills]);
+  JSON.stringify([name(a.ledger), a.debit, a.credit, a.amount, a.bank, a.bills]) ===
+  JSON.stringify([name(b.ledger), b.debit, b.credit, b.amount, b.bank, b.bills]);
 
 const take = <T>(list: T[], test: (item: T) => boolean): T | null => {
   const index = list.findIndex(test);
@@ -38,7 +38,11 @@ export function lineLocks(
   /** The old lines that must stay, and the others. A lock names its line, or else its ledger. */
   const fixed: { line: LineForm; reason: string }[] = [];
   const other: LineForm[] = [];
-  toVoucherForm(before).lines.forEach((line, at) => {
+  // The party's line of an invoice is not among the lines of the form.
+  const party = partyLineAt(before);
+  before.lines.forEach((old, at) => {
+    if (at === party) return;
+    const line = toLineForm(old, before.type);
     const lock = locked.find((item) =>
       item.line === undefined ? name(item.ledger) === name(line.ledger) : item.line === at,
     );

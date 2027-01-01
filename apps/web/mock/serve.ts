@@ -7,10 +7,12 @@ import { join, normalize } from "node:path";
 import type { UpdateState } from "@otm/shared";
 
 import { createMockApi, DEMO_CODE, demoUpdate, type Scenario } from "./api.ts";
+import { demoInvoiceDrafts } from "./data.ts";
 
 const port = Number(process.env["MOCK_PORT"] ?? 47800);
 const dist = join(import.meta.dir, "../dist");
 const api = createMockApi();
+api.state.drafts.push(...demoInvoiceDrafts());
 const POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
   "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";

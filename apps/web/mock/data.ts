@@ -6,6 +6,8 @@ import {
   LogEntrySchema,
   type Note,
   NoteSchema,
+  type StockItem,
+  StockItemSchema,
   type Voucher,
   VoucherSchema,
 } from "@otm/shared";
@@ -73,6 +75,136 @@ const contra: Voucher = VoucherSchema.parse({
     { ledger: "Example Bank Current A/c", side: "debit", amountPaise: 5000000 },
     { ledger: "Cash", side: "credit", amountPaise: 5000000 },
   ],
+});
+
+/* GST invoices of every kind. The GSTINs are made up. */
+const ASHA = {
+  ledger: "Asha Stores",
+  state: "Maharashtra",
+  gstin: "27ABCDE1234F1Z5",
+  registrationType: "regular",
+  placeOfSupply: "Maharashtra",
+};
+const LOTUS = {
+  ledger: "Lotus Wholesale",
+  state: "Karnataka",
+  gstin: "29ABCDE1234F1Z5",
+  registrationType: "regular",
+  placeOfSupply: "Karnataka",
+};
+const debit = (ledger: string, amountPaise: number) => ({ ledger, side: "debit", amountPaise });
+const credit = (ledger: string, amountPaise: number) => ({ ledger, side: "credit", amountPaise });
+const line = (
+  item: string,
+  quantity: string,
+  rate: string,
+  amountPaise: number,
+  ledger: string,
+  side: "debit" | "credit",
+  more: { unit?: string; discountPercent?: string; description?: string } = {},
+) => ({ item, unit: "Nos", quantity, rate, amountPaise, ledger, side, ...more });
+const againstBill = (name: string, amountPaise: number) => [{ type: "against", name, amountPaise }];
+
+/** Goods sold within the state, with a round-off. */
+const sale: Voucher = VoucherSchema.parse({
+  type: "sales",
+  date: "2027-01-02",
+  voucherNumber: "41",
+  narration: "Counter sale, delivered by own van",
+  party: ASHA,
+  lines: [
+    {
+      ...debit("Asha Stores", 318600),
+      bills: [{ type: "new", name: "41", dueDate: "2027-02-01", amountPaise: 318600 }],
+    },
+    credit("Output CGST", 24297),
+    credit("Output SGST", 24297),
+    credit("Round Off", 6),
+  ],
+  items: [
+    line("Widget", "10", "200", 190000, "GST Sales", "credit", { discountPercent: "5" }),
+    line("Gadget", "2.5", "320", 80000, "GST Sales", "credit", {
+      unit: "Box",
+      description: "Blue, with spare clips",
+    }),
+  ],
+});
+const saleAfter: Voucher = VoucherSchema.parse({
+  ...sale,
+  narration: "Counter sale, collected by the customer",
+  party: { ...ASHA, placeOfSupply: "Goa" },
+  lines: [
+    {
+      ...debit("Asha Stores", 377600),
+      bills: [{ type: "new", name: "41", dueDate: "2027-02-01", amountPaise: 377600 }],
+    },
+    credit("Output IGST", 57600),
+  ],
+  items: [
+    line("Widget", "12", "200", 228000, "GST Sales", "credit", { discountPercent: "5" }),
+    line("Bracket", "4", "230", 92000, "GST Sales", "credit"),
+  ],
+});
+/** A service bought from another state: no stock lines, and IGST that looks wrong. */
+const purchase: Voucher = VoucherSchema.parse({
+  type: "purchase",
+  date: "2027-01-03",
+  reference: "LW/557",
+  referenceDate: "2026-12-29",
+  narration: "Annual maintenance of billing machines",
+  party: LOTUS,
+  lines: [
+    credit("Lotus Wholesale", 1150000),
+    debit("Maintenance Charges", 1000000),
+    debit("Input IGST", 150000),
+  ],
+});
+const goodsPurchase: Voucher = VoucherSchema.parse({
+  type: "purchase",
+  date: "2027-01-03",
+  reference: "SP-118",
+  referenceDate: "2027-01-02",
+  party: LOTUS,
+  lines: [credit("Lotus Wholesale", 88500), debit("Input IGST", 13500)],
+  items: [line("Widget", "5", "150", 75000, "GST Purchase", "debit")],
+});
+const creditNote: Voucher = VoucherSchema.parse({
+  type: "credit_note",
+  date: "2027-01-04",
+  reference: "41",
+  referenceDate: "2027-01-02",
+  narration: "Two widgets returned, damaged",
+  party: ASHA,
+  lines: [
+    { ...credit("Asha Stores", 44840), bills: againstBill("41", 44840) },
+    debit("Output CGST", 3420),
+    debit("Output SGST", 3420),
+  ],
+  items: [line("Widget", "2", "190", 38000, "GST Sales", "debit")],
+});
+const debitNote: Voucher = VoucherSchema.parse({
+  type: "debit_note",
+  date: "2027-01-04",
+  reference: "SP-118",
+  referenceDate: "2027-01-02",
+  narration: "Returned one widget to the supplier",
+  party: LOTUS,
+  lines: [
+    { ...debit("Lotus Wholesale", 17700), bills: againstBill("SP-118", 17700) },
+    credit("Input IGST", 2700),
+  ],
+  items: [line("Widget", "1", "150", 15000, "GST Purchase", "credit")],
+});
+const widget: StockItem = StockItemSchema.parse({
+  name: "Widget",
+  group: "Hardware",
+  unit: "Nos",
+  supplyType: "goods",
+  hsn: "84714190",
+  taxability: "taxable",
+  gstRate: "18",
+  gstFrom: "2026-04-01",
+  opening: { quantity: "25", rate: "150", valuePaise: 375000 },
 });
 
 const shared = {
@@ -182,6 +314,53 @@ export function demoDrafts(): Draft[] {
       before: null,
       after: payment,
     },
+  ].map((draft) => DraftSchema.parse(draft));
+}
+
+/**
+ * Waiting invoices and stock items, one of each kind. Not among `demoDrafts`, so that a test of
+ * the waiting list is not about them.
+ */
+export function demoInvoiceDrafts(): Draft[] {
+  const waiting = (
+    id: string,
+    after: unknown,
+    more: Record<string, unknown> = {},
+  ): Record<string, unknown> => ({
+    ...shared,
+    id,
+    target: "voucher",
+    operation: "create",
+    status: "draft",
+    createdAt: at(Number(id.slice(1))),
+    updatedAt: at(Number(id.slice(1))),
+    before: null,
+    after,
+    ...more,
+  });
+  const warning = (message: string) => ({ level: "warning", message });
+  return [
+    waiting("d8", sale),
+    waiting("d9", saleAfter, { operation: "alter", targetId: "guid-41", before: sale }),
+    waiting("d10", purchase, {
+      validationMessages: [
+        warning("The GST entered is ₹1,500.00, but the rates in Tally give ₹1,800.00."),
+      ],
+    }),
+    waiting("d11", goodsPurchase),
+    waiting("d12", creditNote),
+    waiting("d13", debitNote),
+    waiting("d14", widget, { target: "stock_item" }),
+    waiting(
+      "d15",
+      { ...widget, gstRate: "12", gstFrom: "2027-01-01" },
+      {
+        target: "stock_item",
+        operation: "alter",
+        targetId: "Widget",
+        before: widget,
+      },
+    ),
   ].map((draft) => DraftSchema.parse(draft));
 }
 

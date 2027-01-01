@@ -25,6 +25,7 @@ import {
   logOutcomeTone,
   MODE_LABELS,
   OPERATION_LABELS,
+  VOUCHER_TYPE_LABELS,
 } from "../lib/format.ts";
 import { useCompaniesStore } from "../stores/companies.ts";
 import { useLogStore } from "../stores/log.ts";
@@ -103,8 +104,11 @@ const keep = (days: LogRetention) => void guard.apply({ logRetentionDays: days }
 
 function title(entry: LogEntry): string {
   const side = entry.after ?? entry.before;
-  const what = side && "lines" in side ? side.type : entry.target;
-  return `${OPERATION_LABELS[entry.operation]} ${what.replace("_", " ")}`;
+  const what =
+    side && "lines" in side
+      ? VOUCHER_TYPE_LABELS[side.type].toLowerCase()
+      : entry.target.replace("_", " ");
+  return `${OPERATION_LABELS[entry.operation]} ${what}`;
 }
 
 const page = ref<{ $el: HTMLElement } | null>(null);

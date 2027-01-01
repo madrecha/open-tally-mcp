@@ -33,6 +33,7 @@ function searchable(entry: LogEntry): (string | null | undefined)[] {
     if ("lines" in side) {
       texts.push(side.narration, side.voucherNumber, ...side.lines.map((line) => line.ledger));
       for (const item of side.items ?? []) texts.push(item.item, item.ledger);
+      texts.push(side.reference, side.party?.gstin);
     } else texts.push(side.name);
   }
   return texts;

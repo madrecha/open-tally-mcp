@@ -38,6 +38,21 @@ const DEMO_LEDGERS: [string, string][] = [
   ["Example Bank Current A/c", "Bank Accounts"],
   ["Vehicle Expenses", "Indirect Expenses"],
 ];
+const DEMO_PARTIES: [string, string][] = [
+  ["Asha Stores", "Sundry Debtors"],
+  ["GST Purchase", "Purchase Accounts"],
+  ["GST Sales", "Sales Accounts"],
+  ["Lotus Wholesale", "Sundry Creditors"],
+  ["Output CGST", "Duties & Taxes"],
+  ["Output SGST", "Duties & Taxes"],
+];
+const DEMO_ITEMS = [
+  { name: "Bracket", group: "Hardware", unit: "Nos" },
+  { name: "Gadget", group: "Hardware", unit: "Box" },
+  { name: "Widget", group: "Hardware", unit: "Nos" },
+];
+const DEMO_STOCK_GROUPS: [string, string][] = [["Hardware", ""]];
+const DEMO_UNITS = ["Box", "Kg", "Nos"];
 const DEMO_GROUPS: [string, string][] = [
   ["Sundry Creditors", "Current Liabilities"],
   ["Sundry Debtors", "Current Assets"],
@@ -337,13 +352,26 @@ export function createMockApi() {
     if (area === "ledgers" || area === "groups") {
       if (state.scenario === "tally-closed") return fail(503, "Tally did not answer.");
       const wanted = (params["query"] ?? "").toLowerCase();
-      const names = area === "ledgers" ? DEMO_LEDGERS : DEMO_GROUPS;
+      const names = area === "ledgers" ? [...DEMO_LEDGERS, ...DEMO_PARTIES] : DEMO_GROUPS;
       const found = names.filter(([name]) => name.toLowerCase().includes(wanted));
       return Response.json(
         area === "ledgers"
           ? { ledgers: found.map(([name, group]) => ({ name, group })) }
           : { groups: found.map(([name, parent]) => ({ name, parent })) },
       );
+    }
+    if (area === "stock-items" || area === "stock-groups" || area === "units") {
+      if (state.scenario === "tally-closed") return fail(503, "Tally did not answer.");
+      const wanted = (params["query"] ?? "").toLowerCase();
+      const found = (name: string) => name.toLowerCase().includes(wanted);
+      if (area === "stock-items") {
+        return Response.json({ items: DEMO_ITEMS.filter((item) => found(item.name)) });
+      }
+      if (area === "units") {
+        return Response.json({ units: DEMO_UNITS.filter(found).map((name) => ({ name })) });
+      }
+      const groups = DEMO_STOCK_GROUPS.filter(([name]) => found(name));
+      return Response.json({ groups: groups.map(([name, parent]) => ({ name, parent })) });
     }
     if (area === "companies") return Response.json({ companies: companies() });
     if (area === "drafts") {

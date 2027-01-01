@@ -1,11 +1,5 @@
 <script setup lang="ts">
-import {
-  checkBalance,
-  type Draft,
-  DUPLICATE_FIELD,
-  formatMoney,
-  ledgerPostings,
-} from "@otm/shared";
+import { type Draft, DUPLICATE_FIELD, formatMoney } from "@otm/shared";
 import {
   Check,
   ChevronDown,
@@ -27,6 +21,8 @@ import {
   notInTally,
   statusLabel,
   statusTone,
+  voucherAmount,
+  voucherSubject,
 } from "../lib/format.ts";
 import { ariaKeys, guard } from "../lib/keys.ts";
 import { useUnsaved } from "../lib/unsaved.ts";
@@ -38,6 +34,7 @@ import EntryChange from "./EntryChange.vue";
 import KeyHint from "./KeyHint.vue";
 import LedgerEditor from "./LedgerEditor.vue";
 import MessageBox from "./MessageBox.vue";
+import StockItemEditor from "./StockItemEditor.vue";
 import VoucherEditor from "./VoucherEditor.vue";
 
 const props = defineProps<{ draft: Draft }>();
@@ -99,15 +96,24 @@ const summary = computed(() => {
   if (voucher.value) {
     return {
       date: formatDate(voucher.value.date),
-      text: ledgerPostings(voucher.value)
-        .map((line) => line.ledger)
-        .join(", "),
-      amount: `₹${formatMoney(checkBalance(ledgerPostings(voucher.value)).debitPaise)}`,
+      text: voucherSubject(voucher.value),
+      amount: `₹${formatMoney(voucherAmount(voucher.value))}`,
     };
   }
   const master =
     props.draft.target !== "voucher" ? (props.draft.after ?? props.draft.before) : null;
   return { date: "", text: master?.name ?? "", amount: "" };
+});
+
+/** Shown on the closed card too, so that nobody has to open an entry to learn of a warning. */
+const flagged = computed(() => {
+  if (!waiting.value) return null;
+  const messages = props.draft.validationMessages;
+  const errors = messages.filter((message) => message.level === "error").length;
+  const count = errors || messages.length;
+  if (!count) return null;
+  const word = errors ? "problem" : "warning";
+  return { tone: errors ? "failed" : "unknown", text: `${count} ${word}${count > 1 ? "s" : ""}` };
 });
 
 const comparing = ref(false);
@@ -135,7 +141,7 @@ async function reject(): Promise<void> {
     tabindex="0"
     class="card entry-card"
     :class="[`entry-card--${draft.operation}`, { 'entry-card--open': isOpen }]"
-    :aria-label="`${draftTitle(draft)} ${summary.amount} ${summary.date} ${summary.text}`"
+    :aria-label="`${draftTitle(draft)} ${summary.amount} ${summary.date} ${summary.text} ${flagged?.text ?? ''}`"
   >
     <header class="row-head">
       <div class="row-head__pick">
@@ -154,6 +160,7 @@ async function reject(): Promise<void> {
         <span class="chip" :class="`chip--${draft.operation}`">
           <AppIcon :icon="icon" :size="14" />{{ draftTitle(draft) }}
         </span>
+        <span v-if="flagged" class="chip" :class="`chip--${flagged.tone}`">{{ flagged.text }}</span>
         <span v-if="!waiting" class="chip" :class="`chip--${statusTone(draft)}`">
           {{ statusLabel(draft) }}
         </span>
@@ -227,7 +234,12 @@ async function reject(): Promise<void> {
           :before="draft.target === 'voucher' ? draft.before : null"
           :locked="draft.lockedLedgers"
         />
-        <LedgerEditor v-else :form="edit.form" :company="draft.company" />
+        <LedgerEditor
+          v-else-if="edit.target === 'ledger'"
+          :form="edit.form"
+          :company="draft.company"
+        />
+        <StockItemEditor v-else :form="edit.form" :company="draft.company" />
         <MessageBox v-if="edit.errors.length" kind="error" class="q-mt-md">
           <ul class="plain">
             <li v-for="error in edit.errors" :key="error">{{ error }}</li>

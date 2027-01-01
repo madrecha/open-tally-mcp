@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { Voucher } from "@otm/shared";
+import type { Ledger, Voucher } from "@otm/shared";
 
-import { diffLedger, diffVoucher } from "../src/lib/diff.ts";
+import { diffMaster, diffVoucher } from "../src/lib/diff.ts";
 
 const base: Voucher = {
   type: "journal",
@@ -57,7 +57,7 @@ describe("marking differences", () => {
   });
 
   test("ledger fields, including ones that were cleared", () => {
-    const before = { name: "X", group: "G", state: "Goa" };
-    expect(diffLedger(before, { name: "X", group: "H" }).sort()).toEqual(["group", "state"]);
+    const before: Ledger = { name: "X", group: "G", state: "Goa" };
+    expect(diffMaster(before, { name: "X", group: "H" }).sort()).toEqual(["group", "state"]);
   });
 });

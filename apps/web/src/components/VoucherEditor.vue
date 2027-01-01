@@ -2,18 +2,29 @@
 import {
   ACCOUNTING_VOUCHER_TYPES,
   formatMoney,
+  INVOICE_TYPES,
+  isInvoice,
   type LockedLedger,
   type Voucher,
 } from "@otm/shared";
-import { Lock, Plus, Trash2, Undo2, X } from "@lucide/vue";
+import { Lock, Plus, Trash2, Undo2 } from "@lucide/vue";
 import { computed, nextTick, ref } from "vue";
 
-import { BILL_TYPE_LABELS, TRANSACTION_TYPE_LABELS, VOUCHER_TYPE_LABELS } from "../lib/format.ts";
+import {
+  BILL_TYPE_LABELS,
+  referenceLabels,
+  TRANSACTION_TYPE_LABELS,
+  VOUCHER_TYPE_LABELS,
+} from "../lib/format.ts";
 import { lineLocks } from "../lib/locked.ts";
 import {
   amountError,
+  blankItem,
   blankLine,
+  invoiceTotals,
   type LineForm,
+  partyLineAt,
+  signedError,
   totals,
   type VoucherForm,
 } from "../lib/voucherForm.ts";
@@ -25,7 +36,10 @@ import { ariaKeys } from "../lib/keys.ts";
 import AppIcon from "./AppIcon.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import DateField from "./DateField.vue";
+import InvoiceParty from "./InvoiceParty.vue";
+import ItemLine from "./ItemLine.vue";
 import KeyHint from "./KeyHint.vue";
+import LineExtras from "./LineExtras.vue";
 import MessageBox from "./MessageBox.vue";
 import MasterPicker from "./MasterPicker.vue";
 
@@ -40,20 +54,35 @@ const props = defineProps<{
 }>();
 
 const sum = computed(() => totals(props.form));
-const types = ACCOUNTING_VOUCHER_TYPES.map((value) => ({
-  value,
-  label: VOUCHER_TYPE_LABELS[value],
-}));
-const options = (labels: Record<string, string>) =>
-  Object.entries(labels).map(([value, label]) => ({ value, label }));
-const billTypes = options(BILL_TYPE_LABELS);
-const transactionTypes = options(TRANSACTION_TYPE_LABELS);
+const invoice = computed(() => isInvoice(props.form.type));
+const amounts = computed(() => invoiceTotals(props.form));
+// An invoice stays an invoice: the two are typed differently.
+const types = computed(() =>
+  (invoice.value ? INVOICE_TYPES : ACCOUNTING_VOUCHER_TYPES).map((value) => ({
+    value,
+    label: VOUCHER_TYPE_LABELS[value],
+  })),
+);
+const reference = computed(() => referenceLabels(props.form.type));
+const partyFixed = computed(() => {
+  const before = props.before;
+  if (!before) return undefined;
+  const at = partyLineAt(before);
+  const ledger = before.lines[at]?.ledger.toLowerCase();
+  const lock = props.locked?.find((item) =>
+    item.line === undefined ? item.ledger.toLowerCase() === ledger : item.line === at,
+  );
+  return lock && `The party's line cannot be changed here. ${lock.reason ?? ""}`;
+});
+/** An invoice needs no ledger line beside the party's when it has items. */
+const fewest = computed(() => (invoice.value ? (props.form.items.length ? 0 : 1) : 2));
 
 function typed(line: VoucherForm["lines"][number], side: "debit" | "credit", value: unknown) {
   line[side] = String(value ?? "");
   if (line[side]) line[side === "debit" ? "credit" : "debit"] = "";
 }
 const rule = (text: string) => amountError(text) ?? true;
+const signedRule = (text: string) => signedError(text) ?? true;
 
 const locks = computed(() => lineLocks(props.form.lines, props.before ?? null, props.locked));
 /** The text of a fixed line's bank and bill details. */
@@ -73,9 +102,9 @@ function putBack(index: number): void {
 
 const root = ref<HTMLElement | null>(null);
 const flow = useFieldFlow(root);
-const focusLine = async (index: number) => {
+const focusLine = async (index: number, kind: "item" | "entry" = "entry") => {
   await nextTick();
-  root.value?.querySelectorAll("fieldset.line")[index]?.querySelector("input")?.focus();
+  root.value?.querySelectorAll(`fieldset.${kind}`)[index]?.querySelector("input")?.focus();
 };
 function addLine(): void {
   // eslint-disable-next-line vue/no-mutating-props
@@ -83,23 +112,47 @@ function addLine(): void {
   void focusLine(props.form.lines.length - 1);
 }
 
+function addItem(): void {
+  const ledger = props.form.items.at(-1)?.ledger;
+  // eslint-disable-next-line vue/no-mutating-props
+  props.form.items.push(blankItem(ledger));
+  void focusLine(props.form.items.length - 1, "item");
+}
+/** The item a delete is being asked for, or -1. */
+const removingItem = ref(-1);
+function removeItem(): void {
+  const index = removingItem.value;
+  removingItem.value = -1;
+  if (index < 0) return;
+  // eslint-disable-next-line vue/no-mutating-props
+  props.form.items.splice(index, 1);
+  void focusLine(Math.max(index - 1, 0), "item");
+}
+
 /** The line a delete is being asked for, or -1. */
 const removing = ref(-1);
 function remove(): void {
   const index = removing.value;
   removing.value = -1;
-  if (index < 0 || props.form.lines.length <= 2) return;
+  if (index < 0 || props.form.lines.length <= fewest.value) return;
   // eslint-disable-next-line vue/no-mutating-props
   props.form.lines.splice(index, 1);
   void focusLine(Math.max(index - 1, 0));
 }
 function lineActions(target: HTMLElement | null): Actions {
-  const actions: Actions = { "add-line": { run: addLine } };
-  const line = target?.closest("fieldset.line");
-  const index = line ? [...root.value!.querySelectorAll("fieldset.line")].indexOf(line) : -1;
-  if (index >= 0 && locks.value[index]) {
+  const at = (selector: string) => {
+    const found = target?.closest(selector);
+    return found ? [...root.value!.querySelectorAll(selector)].indexOf(found) : -1;
+  };
+  const item = at("fieldset.item");
+  // The key adds another of what the focus is in.
+  const actions: Actions = { "add-line": { run: item >= 0 ? addItem : addLine } };
+  const index = at("fieldset.entry");
+  if (item >= 0) {
+    actions.remove = { hint: "Delete item", run: () => (removingItem.value = item) };
+  } else if (index >= 0 && locks.value[index]) {
     actions.remove = { hint: "Delete line", run: () => announce("This line must stay.") };
-  } else if (index >= 0 && props.form.lines.length > 2) {
+  } else if (index >= 0 && props.form.lines.length > fewest.value) {
     actions.remove = { hint: "Delete line", run: () => (removing.value = index) };
   }
   return actions;
@@ -126,22 +179,67 @@ useLayer({ actions: lineActions, within: () => root.value });
         label="Type"
       />
       <DateField v-model="form.date" data-first label="Date" />
-      <q-input v-model="form.voucherNumber" outlined dense label="Voucher number (optional)" />
-      <q-input v-model="form.reference" outlined dense label="Reference (optional)" />
+      <!-- Short labels on an invoice, which has more boxes in the row. All of these are optional. -->
+      <q-input
+        v-model="form.voucherNumber"
+        outlined
+        dense
+        :label="invoice ? 'Voucher number' : 'Voucher number (optional)'"
+      />
+      <q-input
+        v-model="form.reference"
+        outlined
+        dense
+        :label="invoice ? reference.number : 'Reference (optional)'"
+      />
+      <DateField v-if="invoice" v-model="form.referenceDate" :label="reference.date" />
     </div>
+
+    <template v-if="form.party">
+      <InvoiceParty
+        :party="form.party"
+        :company="company"
+        :total-paise="amounts.totalPaise"
+        :fixed="partyFixed"
+      />
+      <ItemLine
+        v-for="(item, index) in form.items"
+        :key="item.key"
+        :item="item"
+        :index="index"
+        :company="company"
+        @remove="removingItem = index"
+      />
+      <q-btn outline no-caps class="q-mb-md" @click="addItem">
+        <AppIcon :icon="Plus" /><span>Add item</span>
+      </q-btn>
+      <p class="muted">
+        Enter each tax, round-off or other charge as a ledger line. Tax is never worked out for you.
+        Use a minus sign to take an amount off the total.
+      </p>
+    </template>
 
     <fieldset
       v-for="(line, index) in form.lines"
       :key="line.key"
-      class="line"
+      class="line entry"
       :class="{ 'line--locked': locks[index]?.intact }"
     >
-      <legend>Line {{ index + 1 }}{{ locks[index]?.intact ? " (fixed)" : "" }}</legend>
+      <legend>
+        {{ invoice ? "Ledger line" : "Line" }} {{ index + 1
+        }}{{ locks[index]?.intact ? " (fixed)" : "" }}
+      </legend>
       <div v-if="locks[index]?.intact">
         <div class="locked">
           <strong>{{ line.ledger }}</strong>
           <span class="figures">
-            {{ line.debit ? `Debit ₹${line.debit}` : `Credit ₹${line.credit}` }}
+            {{
+              invoice
+                ? `₹${line.amount}`
+                : line.debit
+                  ? `Debit ₹${line.debit}`
+                  : `Credit ₹${line.credit}`
+            }}
           </span>
           <span v-if="details(line)">{{ details(line) }}</span>
         </div>
@@ -166,6 +264,17 @@ useLayer({ actions: lineActions, within: () => root.value });
       <div v-if="!locks[index]?.intact" class="line__main">
         <MasterPicker v-model="line.ledger" kind="ledger" :company="company" label="Ledger name" />
         <q-input
+          v-if="invoice"
+          v-model="line.amount"
+          outlined
+          dense
+          label="Amount (₹)"
+          input-class="text-right"
+          :rules="[signedRule]"
+          hide-bottom-space
+        />
+        <q-input
+          v-if="!invoice"
           :model-value="line.debit"
           outlined
           dense
@@ -177,6 +286,7 @@ useLayer({ actions: lineActions, within: () => root.value });
           @update:model-value="typed(line, 'debit', $event)"
         />
         <q-input
+          v-if="!invoice"
           :model-value="line.credit"
           outlined
           dense
@@ -191,7 +301,7 @@ useLayer({ actions: lineActions, within: () => root.value });
           flat
           round
           dense
-          :disable="form.lines.length <= 2 || !!locks[index]"
+          :disable="form.lines.length <= fewest || !!locks[index]"
           :aria-label="`Remove line ${index + 1}`"
           @click="removing = index"
         >
@@ -200,93 +310,30 @@ useLayer({ actions: lineActions, within: () => root.value });
         </q-btn>
       </div>
 
-      <div v-if="line.bank && !locks[index]?.intact" class="fields q-mt-sm">
-        <q-select
-          v-model="line.bank.transactionType"
-          outlined
-          dense
-          emit-value
-          map-options
-          :options="transactionTypes"
-          label="Paid by"
-        />
-        <q-input v-model="line.bank.instrumentNumber" outlined dense label="Cheque or UTR number" />
-        <DateField v-model="line.bank.instrumentDate" label="Cheque or transfer date" />
-        <q-input v-model="line.bank.bankName" outlined dense label="Bank name" />
-      </div>
-
-      <div
-        v-for="(bill, n) in locks[index]?.intact ? [] : line.bills"
-        :key="n"
-        class="bill q-mt-sm"
-      >
-        <q-select
-          v-model="bill.type"
-          outlined
-          dense
-          emit-value
-          map-options
-          :options="billTypes"
-          label="Bill type"
-        />
-        <q-input v-model="bill.name" outlined dense label="Bill number or name" />
-        <DateField v-model="bill.dueDate" label="Due date" />
-        <q-input
-          v-model="bill.amount"
-          outlined
-          dense
-          inputmode="decimal"
-          label="Bill amount (₹)"
-          input-class="text-right"
-          :rules="[rule]"
-          hide-bottom-space
-        />
-        <q-btn
-          flat
-          round
-          dense
-          :aria-label="`Remove bill ${n + 1} of line ${index + 1}`"
-          @click="line.bills.splice(n, 1)"
-        >
-          <AppIcon :icon="X" />
-          <q-tooltip>Remove this bill</q-tooltip>
-        </q-btn>
-      </div>
-
-      <div v-if="!locks[index]?.intact" class="q-mt-xs">
-        <q-btn
-          flat
-          dense
-          no-caps
-          @click="line.bills.push({ type: 'against', name: '', dueDate: '', amount: '' })"
-        >
-          <AppIcon :icon="Plus" /><span>Add bill</span>
-        </q-btn>
-        <q-btn
-          v-if="!line.bank"
-          flat
-          dense
-          no-caps
-          @click="
-            line.bank = {
-              transactionType: 'neft',
-              instrumentNumber: '',
-              instrumentDate: '',
-              bankName: '',
-            }
-          "
-        >
-          <AppIcon :icon="Plus" /><span>Add bank details</span>
-        </q-btn>
-        <q-btn v-else flat dense no-caps label="Remove bank details" @click="line.bank = null" />
-      </div>
+      <!-- A tax or income line of an invoice has no bills or bank, so they are not offered. -->
+      <LineExtras
+        v-if="!locks[index]?.intact && (!invoice || line.bank || line.bills.length)"
+        :line="line"
+        :of="`line ${index + 1}`"
+      />
     </fieldset>
 
     <q-btn outline no-caps :aria-keyshortcuts="ariaKeys('add-line')" @click="addLine">
-      <AppIcon :icon="Plus" /><span>Add line</span><KeyHint id="add-line" />
+      <AppIcon :icon="Plus" /><span>{{ invoice ? "Add ledger line" : "Add line" }}</span
+      ><KeyHint id="add-line" />
     </q-btn>
 
-    <p class="totals" :class="sum.short ? 'totals--off' : 'totals--ok'" role="status">
+    <p
+      v-if="invoice"
+      class="totals"
+      :class="amounts.totalPaise > 0 ? 'totals--ok' : 'totals--off'"
+      role="status"
+    >
+      <template v-if="form.items.length">Items ₹{{ formatMoney(amounts.itemsPaise) }} · </template>
+      Ledger lines ₹{{ formatMoney(amounts.otherPaise) }} ·
+      <strong>Invoice total ₹{{ formatMoney(amounts.totalPaise) }}</strong>
+    </p>
+    <p v-else class="totals" :class="sum.short ? 'totals--off' : 'totals--ok'" role="status">
       Debit ₹{{ formatMoney(sum.debitPaise) }} · Credit ₹{{ formatMoney(sum.creditPaise) }} ·
       <strong v-if="sum.short">
         Difference ₹{{ formatMoney(sum.differencePaise) }}: {{ sum.short }} side is short
@@ -295,6 +342,16 @@ useLayer({ actions: lineActions, within: () => root.value });
     </p>
 
     <q-input v-model="form.narration" outlined dense autogrow label="Narration (optional)" />
+    <ConfirmDialog
+      :open="removingItem >= 0"
+      :title="`Remove item ${removingItem + 1}?`"
+      confirm-label="Remove item"
+      danger
+      @cancel="removingItem = -1"
+      @confirm="removeItem"
+    >
+      <p>{{ form.items[removingItem]?.item || "This line has no item yet." }}</p>
+    </ConfirmDialog>
     <ConfirmDialog
       :open="removing >= 0"
       :title="`Remove line ${removing + 1}?`"

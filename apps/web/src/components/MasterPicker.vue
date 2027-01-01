@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Choose a ledger or group by typing part of its name. Any text can still be typed. */
+/** Choose a ledger, item, unit or group by typing part of its name. Any text can still be typed. */
 import { computed, ref, watch } from "vue";
 
 import type { QSelect } from "quasar";
@@ -12,7 +12,11 @@ const props = defineProps<{
   kind: MasterKind;
   company: string;
 }>();
-const emit = defineEmits<{ "update:modelValue": [value: string] }>();
+const emit = defineEmits<{
+  "update:modelValue": [value: string];
+  /** A name from the list was taken. */
+  choose: [choice: Choice];
+}>();
 
 const options = ref<Choice[]>([]);
 const closed = ref(false);
@@ -26,7 +30,8 @@ watch([() => props.modelValue, options], () => {
 });
 const hint = computed(() => {
   if (closed.value) return "Tally is not answering. Type the name exactly as it is in Tally.";
-  return chosen.value?.name === props.modelValue ? `Under ${chosen.value.under}` : "";
+  const found = chosen.value?.name === props.modelValue ? chosen.value : null;
+  return found?.under ? `Under ${found.under}` : "";
 });
 
 type Done = (change: () => void, after?: (select: QSelect) => void) => void;
@@ -52,6 +57,7 @@ async function find(text: string, done: Done): Promise<void> {
 function pick(value: unknown): void {
   if (typeof value !== "object" || value === null) return;
   emit("update:modelValue", (value as Choice).name);
+  emit("choose", value as Choice);
 }
 </script>
 
@@ -79,7 +85,7 @@ function pick(value: unknown): void {
       <q-item v-bind="scope.itemProps">
         <q-item-section>
           <q-item-label>{{ scope.opt.name }}</q-item-label>
-          <q-item-label caption>{{ scope.opt.under }}</q-item-label>
+          <q-item-label v-if="scope.opt.under" caption>{{ scope.opt.under }}</q-item-label>
         </q-item-section>
       </q-item>
     </template>

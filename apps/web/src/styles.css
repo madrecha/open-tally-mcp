@@ -691,6 +691,84 @@ summary {
   color: var(--muted);
   font-size: var(--text-s);
 }
+.entry caption {
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--muted);
+  padding: 0 var(--s2);
+}
+.voucher {
+  /* The room for the entry, not the window: a change shows two of them side by side. */
+  container-type: inline-size;
+}
+.items,
+.voucher .table-scroll {
+  margin-top: var(--s2);
+}
+.items .num {
+  width: auto;
+}
+.items .marked .detail,
+.items td.marked-cell {
+  color: var(--text);
+}
+@container (max-width: 40rem) {
+  /* One item per block, each figure with its name, so that nothing is scrolled out of sight. */
+  .items table,
+  .items caption,
+  .items tbody,
+  .items th,
+  .items td {
+    display: block;
+  }
+  .items thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .items tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-bottom: 1px solid var(--line-strong);
+    padding: var(--s1) 0;
+  }
+  .items tbody th[scope="row"] {
+    grid-column: 1 / -1;
+    border: 0;
+  }
+  .items tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--s2);
+    width: auto;
+    border: 0;
+  }
+  .items tbody td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: var(--text-xs);
+    text-align: left;
+  }
+  .items tbody td:last-child {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+.invoice-total {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin: var(--s2) 0 0;
+  padding: var(--s2) var(--s3);
+  background: var(--raised);
+  border-radius: var(--radius-s);
+  font-size: var(--text-l);
+  font-variant-numeric: tabular-nums;
+}
 .bills {
   padding-left: var(--s4);
   margin: 0;
@@ -780,6 +858,23 @@ summary {
   font-weight: 700;
   color: var(--muted);
   padding: 0 var(--s1);
+}
+.item__figures {
+  display: grid;
+  gap: var(--s3) var(--s2);
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  align-items: start;
+}
+.party__total {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: baseline;
+  margin: var(--s2) 0;
+}
+.summary__warning {
+  color: var(--warning);
+  font-size: var(--text-s);
 }
 .line--locked {
   background: var(--raised);

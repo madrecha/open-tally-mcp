@@ -114,6 +114,13 @@ useLayer({
           <li v-for="draft in entries" :key="draft.id">
             <strong>{{ draftTitle(draft) }}</strong> in {{ draft.company }}
             <div>{{ describeDraft(draft) }}</div>
+            <div
+              v-for="(message, index) in draft.validationMessages"
+              :key="index"
+              class="summary__warning"
+            >
+              Warning: {{ message.message }}
+            </div>
           </li>
         </ul>
         <MessageBox v-for="problem in problems" :key="problem" kind="error">

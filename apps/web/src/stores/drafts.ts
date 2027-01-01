@@ -10,17 +10,19 @@ import {
   DraftListResponseSchema,
   DraftResponseSchema,
   type DraftStatus,
-  isInvoice,
 } from "@otm/shared";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 
 import { ApiFailure, messageOf, query, request } from "../api/client.ts";
 import { type LedgerForm, toLedgerForm, toLedgerInput } from "../lib/ledgerForm.ts";
+import { type StockItemForm, toStockItemForm, toStockItemInput } from "../lib/stockItemForm.ts";
 import { toVoucherForm, toVoucherInput, type VoucherForm } from "../lib/voucherForm.ts";
 
 export type Editing = { revision: number; errors: string[]; original: string } & (
-  { target: "voucher"; form: VoucherForm } | { target: "ledger"; form: LedgerForm }
+  | { target: "voucher"; form: VoucherForm }
+  | { target: "ledger"; form: LedgerForm }
+  | { target: "stock_item"; form: StockItemForm }
 );
 
 export interface Notice {
@@ -287,15 +289,6 @@ export const useDraftsStore = defineStore("drafts", () => {
     if (!draft || draft.status !== "draft") return;
     delete selected.value[id];
     delete rejecting.value[id];
-    // The forms would drop the party and the items, and there is none for a stock item.
-    const noForm =
-      draft.target === "stock_item" ||
-      (draft.target === "voucher" && !!draft.after && isInvoice(draft.after.type));
-    if (noForm) {
-      const text = "This kind of entry cannot be edited here yet.";
-      notices.value[id] = { kind: "warning", text };
-      return;
-    }
     const base = { revision: draft.revision, errors: [] };
     if (draft.target === "voucher" && draft.after) {
       const form = toVoucherForm(draft.after);
@@ -303,6 +296,9 @@ export const useDraftsStore = defineStore("drafts", () => {
     } else if (draft.target === "ledger" && draft.after) {
       const form = toLedgerForm(draft.after);
       editing.value[id] = { ...base, original: JSON.stringify(form), target: "ledger", form };
+    } else if (draft.target === "stock_item" && draft.after) {
+      const form = toStockItemForm(draft.after);
+      editing.value[id] = { ...base, original: JSON.stringify(form), target: "stock_item", form };
     }
   }
 
@@ -352,6 +348,13 @@ export const useDraftsStore = defineStore("drafts", () => {
         return false;
       }
       body = { target: "voucher", revision: edit.revision, after: result.input };
+    } else if (edit.target === "stock_item") {
+      const result = toStockItemInput(edit.form);
+      if (!result.ok) {
+        edit.errors = result.errors;
+        return false;
+      }
+      body = { target: "stock_item", revision: edit.revision, after: result.input };
     } else {
       const draft = find(id);
       const original = draft?.target === "ledger" ? (draft.after ?? undefined) : undefined;

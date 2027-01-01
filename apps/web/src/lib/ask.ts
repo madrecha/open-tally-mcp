@@ -35,6 +35,7 @@ export const EXAMPLES: readonly { title: string; examples: readonly Example[] }[
       { text: "Show the last 5 payments." },
       { text: "Find the entries that mention “rent” in the last quarter." },
       { text: "Is there a ledger for office tea?" },
+      { text: "What GST rate and HSN does the stock item Widget have?" },
     ],
   },
   {
@@ -47,6 +48,30 @@ export const EXAMPLES: readonly { title: string; examples: readonly Example[] }[
         text: "Pass a journal dated 31 March 2026: debit Depreciation and credit Furniture, 5,000.",
         entry: true,
       },
+    ],
+  },
+  {
+    title: "GST invoices and stock items",
+    examples: [
+      {
+        text:
+          "Make a sales invoice to Asha Stores dated 1 April 2026: 10 Nos of Widget at 200 each, " +
+          "CGST 180 and SGST 180.",
+        entry: true,
+      },
+      {
+        text:
+          "Enter the purchase invoice SP-118 of 2 April 2026 from Gupta Traders: 5 Nos of Widget " +
+          "at 150 each, IGST 135.",
+        entry: true,
+      },
+      {
+        text:
+          "Asha Stores returned 2 Nos of Widget from invoice 41. Make a credit note at 200 each " +
+          "with CGST 36 and SGST 36.",
+        entry: true,
+      },
+      { text: "Add the stock item Widget in Nos, HSN 8471, GST 18%.", entry: true },
     ],
   },
   {
@@ -102,6 +127,21 @@ const NARRATION: Field = {
   optional: true,
 };
 const ledger = (key: string, label: string): Field => ({ key, label, kind: "ledger" });
+const GOODS: Field = {
+  key: "goods",
+  label: "Items or service, with quantity and rate",
+  kind: "text",
+  placeholder: "10 Nos of Widget at 200 each",
+};
+// The app does not work out tax, so the request carries the amounts.
+const TAX: Field = {
+  key: "tax",
+  label: "GST amounts",
+  kind: "text",
+  placeholder: "CGST 180 and SGST 180",
+  optional: true,
+};
+const taxed = (tax: string): string => (tax ? ` GST: ${tax}.` : "");
 
 const over = (period: string): string => ` for ${period || "this financial year"}`;
 const noted = (narration: string): string => (narration ? ` Narration: ${narration}.` : "");
@@ -209,6 +249,30 @@ export const TASKS: readonly Task[] = [
     write: (v) =>
       `Record a contra of ₹${v("amount")} on ${v("date")}: debit ${v("into")}, credit ` +
       `${v("from")}.${noted(v("narration"))}`,
+  },
+  {
+    id: "sales",
+    title: "Make a sales invoice",
+    entry: true,
+    fields: [ledger("party", "Customer"), DATE, GOODS, TAX, COMPANY],
+    write: (v) =>
+      `Make a sales invoice to ${v("party")} dated ${v("date")}: ${v("goods")}.${taxed(v("tax"))}`,
+  },
+  {
+    id: "purchase",
+    title: "Enter a purchase invoice",
+    entry: true,
+    fields: [
+      ledger("party", "Supplier"),
+      { key: "number", label: "Supplier invoice number", kind: "text", placeholder: "SP-118" },
+      { ...DATE, label: "Invoice date" },
+      GOODS,
+      TAX,
+      COMPANY,
+    ],
+    write: (v) =>
+      `Enter the purchase invoice ${v("number")} of ${v("date")} from ${v("party")}: ` +
+      `${v("goods")}.${taxed(v("tax"))}`,
   },
   {
     id: "journal",
