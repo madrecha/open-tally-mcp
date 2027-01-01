@@ -378,6 +378,7 @@ needs nothing extra.
 | Stock line in a unit with no UQC (reporting unit) | `REPORTINGUQCDETAILS.LIST` on the unit | Seen over XML; the reason was not read on screen |
 | A voucher number used twice. GSTR-1: "Duplicate Voucher No./Document No." | A number not used before | GSTR-1 lists both, but over XML only the later one reads uncertain |
 | A voucher number of more than 16 characters (GST's limit for an invoice number) on a sale or credit note | A shorter number | Purchases and debit notes with such a number read certain |
+| No voucher number at all on a sale or credit note, where the voucher type is numbered by hand | A number; or automatic numbering | Purchases and debit notes without one read certain |
 | Tax that does not match the taxable value | The right amounts | A sale, and a purchase or debit note altered without its tax |
 
 - **Which master:** stock lines take their GST from the sales or purchase ledger if it has GST details of its own,
@@ -424,6 +425,20 @@ in and out of the state, created, altered and deleted.
 - A changed stock line or ledger line rebuilt without GST details is filled in again by Tally.
 - Stock lines hold `GSTRATEINFERAPPLICABILITY` and `GSTHSNINFERAPPLICABILITY` elements that are **empty** in places.
   Only a value other than `As per Masters/Company` means somebody typed the GST details.
+
+### The whole app
+
+`apps/server/scripts/real-app.ts` drives the app through MCP and the page's API: stock items, the sixteen kinds of
+invoice, changes, refusals, an edit made in Tally in between, and hidden details.
+
+- A voucher type numbered by hand gives a voucher sent without a number none. The app warns for sales and credit
+  notes, which Tally then marks uncertain.
+- A bill-wise party's invoice sent without a bill allocation is recorded On Account.
+- A voucher's total here is the sum of its debits. With a round-off taking something off a sale, that is more than
+  what the customer owes: 342.19 for an invoice of 342.00.
+- The slow reads are the searches of the year's vouchers (the same number used before) and the full ledger list. In a
+  company that answers a ledger list in 0.07s, an invoice with stock and its own number takes about 3s to draft and 3.5s to approve.
+  Approving makes the checks once more, then looks only for reasons to refuse, posts and reads back.
 
 ### Alter and delete
 
