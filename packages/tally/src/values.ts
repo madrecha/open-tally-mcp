@@ -56,6 +56,12 @@ export function namedDate(iso: string): string {
   return `${Number(day)}-${MONTHS[Number(month) - 1]}-${year}`;
 }
 
+/** Today where the PC is: the UTC date is yesterday in India until 05:30. */
+export function localToday(now = new Date()): string {
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
 export function addDays(iso: string, days: number): string {
   return new Date(Date.parse(iso) + days * 86_400_000).toISOString().slice(0, 10);
 }

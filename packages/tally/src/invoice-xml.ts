@@ -46,7 +46,12 @@ export function stockEntryXml(item: VoucherItem): string {
 }
 
 /** What the voucher says about its party. An empty value clears what Tally holds. */
-export function partyXml(party: Partial<VoucherParty> & { country?: string }): string {
+export function partyXml(
+  party: Partial<Omit<VoucherParty, "registrationType">> & {
+    country?: string;
+    registrationType?: VoucherParty["registrationType"] | "";
+  },
+): string {
   const registration = {
     regular: "Regular",
     composition: "Composition",

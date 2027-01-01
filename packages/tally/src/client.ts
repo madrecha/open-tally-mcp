@@ -84,6 +84,13 @@ const STOCK_ITEM_DETAIL_FIELDS =
   "NAME,PARENT,BASEUNITS,ADDITIONALUNITS,GUID,MASTERID,ALTERID,CLOSINGBALANCE,CLOSINGRATE," +
   "CLOSINGVALUE,OPENINGBALANCE,OPENINGRATE,OPENINGVALUE,GSTAPPLICABLE,GSTTYPEOFSUPPLY," +
   "ISBATCHWISEON,GSTDETAILS.*,HSNDETAILS.*,LANGUAGENAME.LIST";
+/** What an invoice says about its party, besides the ledger. */
+const PARTY_DETAILS = [
+  ["state", "the party's state"],
+  ["gstin", "the party's GSTIN"],
+  ["registrationType", "the party's GST registration"],
+  ["placeOfSupply", "the place of supply"],
+] as const;
 const PARTY_FIELDS =
   "NAME,ISSEZPARTY,GSTDETAILS.*,LEDMAILINGDETAILS.*,LEDGSTREGDETAILS.*,COUNTRYOFRESIDENCE";
 
@@ -121,6 +128,31 @@ export class TallyClient extends TallyReader {
   // ---- vouchers ----
 
   /**
+   * The voucher as `createVoucher`, or with `tallyId` as `alterVoucher`, would write it: Tally's
+   * spelling of every name, party details filled in. Refuses whatever they would refuse, and writes
+   * nothing, so that it can be shown for approval.
+   */
+  async previewVoucher(
+    company: string,
+    input: Voucher,
+    tallyId?: string,
+    options: ChangeOptions = {},
+  ): Promise<Voucher> {
+    const voucher = VoucherSchema.parse(input);
+    if (tallyId !== undefined) {
+      return (await this.#planAlter(company, tallyId, voucher, options)).next;
+    }
+    await this.requireCompany(company);
+    return (await this.#planCreate(company, voucher)).next;
+  }
+
+  /** Everything `createVoucher` checks and works out before writing. */
+  async #planCreate(company: string, voucher: Voucher): Promise<{ next: Voucher; header: string }> {
+    await this.requireDates(company, { from: voucher.date, to: voucher.date });
+    return this.#prepare(company, voucher);
+  }
+
+  /**
    * Posts a voucher. `requestId` is kept in Tally, so calling again with the same one and the same
    * date never posts twice; after a lost reply, `getVoucher(company, { requestId, date })` tells
    * whether it arrived.
@@ -132,7 +164,6 @@ export class TallyClient extends TallyReader {
   ): Promise<VoucherWriteResult> {
     const voucher = VoucherSchema.parse(input);
     const remoteId = remoteIdFor(options.requestId);
-    await this.requireDates(company, { from: voucher.date, to: voucher.date });
     // Looks only in the voucher's own month, so that posting stays quick.
     const month = { from: `${voucher.date.slice(0, 7)}-01`, to: nextMonth(voucher.date) };
     const find = () => this.findIn(company, month, `$RemoteGUID = "${remoteId}"`);
@@ -140,7 +171,7 @@ export class TallyClient extends TallyReader {
     const existing = await find();
     if (existing) return written(existing, "This entry was already posted.", true);
 
-    const { next, header } = await this.#prepare(company, voucher);
+    const { next, header } = await this.#planCreate(company, voucher);
     const type = TYPE_NAMES[voucher.type];
     const result = await this.#import(
       "Vouchers",
@@ -178,6 +209,39 @@ export class TallyClient extends TallyReader {
     options: ChangeOptions = {},
   ): Promise<VoucherWriteResult> {
     const voucher = VoucherSchema.parse(input);
+    const plan = await this.#planAlter(company, tallyId, voucher, options);
+    const { current, next, header, kept, keptStock, removed, byGuid } = plan;
+    const result = await this.#import(
+      "Vouchers",
+      company,
+      `<VOUCHER ${byMasterId(current)} ACTION="Alter" OBJVIEW="${viewOf(next.type)}">` +
+        voucherBody(next, header, kept, keptStock) +
+        (removed ? "<REFERENCEDATE></REFERENCEDATE>" : "") +
+        "</VOUCHER>",
+    );
+    if (result.created > 0) {
+      // Tally did not find the entry and made a second one. Remove it.
+      await this.#removeStray(company, {
+        date: next.date,
+        masterId: result.lastId,
+        voucherTypeName: current.voucherTypeName,
+      });
+      throw new TallyError(
+        "changed",
+        "The entry was changed in Tally while saving. Nothing was altered.",
+      );
+    }
+    if (result.errors + result.exceptions > 0 || result.altered !== 1) throw rejected(result);
+    const saved = await this.getVoucher(company, { tallyId, date: next.date });
+    if (!saved) throw unconfirmed();
+    confirm(saved, next, current.voucher ?? undefined);
+    const now = await this.findWithXml(company, monthOf(next.date), byGuid);
+    confirmKept([...kept.values(), ...keptStock.values()], now?.xml ?? "", saved);
+    return written(saved, "Changed in Tally.", false);
+  }
+
+  /** Everything `alterVoucher` checks and works out before writing. */
+  async #planAlter(company: string, tallyId: string, voucher: Voucher, options: ChangeOptions) {
     const current = await this.#current(company, tallyId, options);
     if (!current.voucher) {
       throw new TallyError(
@@ -223,33 +287,7 @@ export class TallyClient extends TallyReader {
     const keptStock = keptItems(current.voucher.items, blocks.items, next.items);
     // A changed party must not keep what was said about the old one.
     const removed = current.voucher.referenceDate && !next.referenceDate;
-    const result = await this.#import(
-      "Vouchers",
-      company,
-      `<VOUCHER ${byMasterId(current)} ACTION="Alter" OBJVIEW="${viewOf(next.type)}">` +
-        voucherBody(next, header, kept, keptStock) +
-        (removed ? "<REFERENCEDATE></REFERENCEDATE>" : "") +
-        "</VOUCHER>",
-    );
-    if (result.created > 0) {
-      // Tally did not find the entry and made a second one. Remove it.
-      await this.#removeStray(company, {
-        date: next.date,
-        masterId: result.lastId,
-        voucherTypeName: current.voucherTypeName,
-      });
-      throw new TallyError(
-        "changed",
-        "The entry was changed in Tally while saving. Nothing was altered.",
-      );
-    }
-    if (result.errors + result.exceptions > 0 || result.altered !== 1) throw rejected(result);
-    const saved = await this.getVoucher(company, { tallyId, date: next.date });
-    if (!saved) throw unconfirmed();
-    confirm(saved, next);
-    const now = await this.findWithXml(company, monthOf(next.date), byGuid);
-    confirmKept([...kept.values(), ...keptStock.values()], now?.xml ?? "", saved);
-    return written(saved, "Changed in Tally.", false);
+    return { current, next, header, kept, keptStock, removed, byGuid };
   }
 
   async deleteVoucher(
@@ -352,19 +390,32 @@ export class TallyClient extends TallyReader {
         present,
       );
       items = items.map((item, at) => ({ ...item, ledger: ledgers[at]!.ledger }));
-      items = await this.#checkItems(company, items, current?.voucher?.items);
+      items = await this.#checkItems(company, voucher.date, items, current?.voucher?.items);
     }
     const wanted = voucher.party.ledger;
+    // Tally has one value for a consumer and an unregistered party, and reads back the latter.
+    const registered = voucher.party.registrationType;
     const own = lines.find((l) => loose(l.ledger) === loose(wanted));
-    const party: VoucherParty = { ...voucher.party, ledger: own?.ledger ?? wanted };
+    const party: VoucherParty = {
+      ...voucher.party,
+      ledger: own?.ledger ?? wanted,
+      ...(registered === "consumer" ? { registrationType: "unregistered" as const } : {}),
+    };
     const next: Voucher = { ...voucher, lines, party, ...(items ? { items } : {}) };
 
     const used = ledgerPostings(next).map((p) => p.ledger);
-    const facts = await this.#partyFacts(company, party.ledger, used);
+    // The masters as they were on the voucher's date: a back-dated entry takes the old ones.
+    const facts = await this.#partyFacts(company, voucher.date, party.ledger, used);
     const before = current?.voucher?.party;
     if (before && loose(before.ledger) === loose(party.ledger)) {
-      // Tally keeps what an alter leaves out.
-      return { next, header: partyXml(party) };
+      // Tally keeps what an alter leaves out, so what was taken out is sent empty.
+      const cleared = Object.fromEntries(
+        PARTY_DETAILS.filter(([field]) => before[field] && !party[field]).map(([field]) => [
+          field,
+          "",
+        ]),
+      );
+      return { next, header: partyXml({ ...party, ...cleared }) };
     }
     const sale = voucher.type === "sales" || voucher.type === "credit_note";
     const state = party.state ?? facts.state;
@@ -386,6 +437,7 @@ export class TallyClient extends TallyReader {
           state: "",
           gstin: "",
           placeOfSupply: "",
+          registrationType: "",
           ...filled,
           country,
         }) +
@@ -399,6 +451,7 @@ export class TallyClient extends TallyReader {
   /** What the party ledger says, refusing supplies this app does not handle. */
   async #partyFacts(
     company: string,
+    voucherDate: string,
     party: string,
     used: string[],
   ): Promise<{
@@ -416,7 +469,7 @@ export class TallyClient extends TallyReader {
       PARTY_FIELDS,
       [...new Set(ids)].map((id) => `$MasterID = ${id}`).join(" OR "),
     );
-    const date = today();
+    const date = compactDate(voucherDate);
     let found: XmlNode | undefined;
     let xml = "";
     nodes.forEach((node, at) => {
@@ -462,6 +515,7 @@ export class TallyClient extends TallyReader {
   /** New and changed stock lines only: the others go back to Tally as it wrote them. */
   async #checkItems(
     company: string,
+    date: string,
     items: VoucherItem[],
     before: readonly VoucherItem[] | undefined,
   ): Promise<VoucherItem[]> {
@@ -497,7 +551,7 @@ export class TallyClient extends TallyReader {
       if (childText(nodes[index], "ISBATCHWISEON") === "Yes") {
         throw refuse(`${name} is kept in batches, which are not supported yet.`);
       }
-      if (gstOfMaster(raw[index] ?? "", today()).reverseCharge) {
+      if (gstOfMaster(raw[index] ?? "", compactDate(date)).reverseCharge) {
         throw refuse(`${name} is under reverse charge, which is not supported yet.`);
       }
       // Tally silently drops the quantity in a unit it does not know.
@@ -1187,11 +1241,11 @@ function ledgerXml(
 
 /** The record that applies today: the newest one not dated later, else the first. */
 function inForce(records: XmlNode[]): XmlNode | undefined {
-  const today = compactDate(new Date().toISOString().slice(0, 10));
+  const date = today();
   const sorted = records.toSorted((a, b) =>
     childText(a, "APPLICABLEFROM").localeCompare(childText(b, "APPLICABLEFROM")),
   );
-  return sorted.findLast((r) => childText(r, "APPLICABLEFROM") <= today) ?? sorted[0];
+  return sorted.findLast((r) => childText(r, "APPLICABLEFROM") <= date) ?? sorted[0];
 }
 
 /** Every dated record of one kind, with `changes` made to the one in force. */
@@ -1334,7 +1388,7 @@ function confirmLedger(saved: Ledger, sent: Ledger): void {
  * Compares what Tally now holds with what was asked for. Only what was sent is compared: Tally
  * fills in some things itself.
  */
-function confirm(saved: VoucherDetail, wanted: Voucher): void {
+function confirm(saved: VoucherDetail, wanted: Voucher, before?: Voucher): void {
   const differs: string[] = [];
   const text = (value: string | undefined): string => (value ?? "").replaceAll("\r", "").trim();
   if (saved.date !== wanted.date) differs.push("the date");
@@ -1345,7 +1399,7 @@ function confirm(saved: VoucherDetail, wanted: Voucher): void {
     differs.push("the voucher number");
   }
 
-  if (isInvoice(wanted.type)) confirmInvoice(saved, wanted, differs);
+  if (isInvoice(wanted.type)) confirmInvoice(saved, wanted, differs, before);
 
   const left = [...saved.lines];
   // The item ledgers of stock lines are postings too.
@@ -1405,7 +1459,12 @@ function confirm(saved: VoucherDetail, wanted: Voucher): void {
 }
 
 /** What an invoice holds besides its ledger lines. */
-function confirmInvoice(saved: VoucherDetail, wanted: Voucher, differs: string[]): void {
+function confirmInvoice(
+  saved: VoucherDetail,
+  wanted: Voucher,
+  differs: string[],
+  before: Voucher | undefined,
+): void {
   const held = saved.voucher;
   if (!held) {
     differs.push(...saved.unsupported);
@@ -1419,13 +1478,14 @@ function confirmInvoice(saved: VoucherDetail, wanted: Voucher, differs: string[]
   if (loose(held.party?.ledger ?? "") !== loose(wanted.party?.ledger ?? "")) {
     differs.push("the party");
   }
-  for (const [field, what] of [
-    ["state", "the party's state"],
-    ["gstin", "the party's GSTIN"],
-    ["placeOfSupply", "the place of supply"],
-  ] as const) {
+  // Tally has one value for both, and reads it back as "unregistered".
+  const plain = (value: string | undefined): string =>
+    loose(value === "consumer" ? "unregistered" : (value ?? ""));
+  for (const [field, what] of PARTY_DETAILS) {
     const sent = wanted.party?.[field];
-    if (sent && loose(held.party?.[field] ?? "") !== loose(sent)) differs.push(what);
+    // Also what an alter took out must be gone. A new entry may have values Tally filled in.
+    const taken = !!before?.party?.[field];
+    if ((sent || taken) && plain(held.party?.[field]) !== plain(sent)) differs.push(what);
   }
   if ((held.referenceDate ?? "") !== (wanted.referenceDate ?? "")) {
     differs.push("the reference date");

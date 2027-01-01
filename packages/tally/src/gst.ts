@@ -13,7 +13,7 @@ import {
 } from "@otm/shared";
 
 import type { StockGroupInfo, StockItemInfo, UnitInfo } from "./types.ts";
-import { isoDate, signedPaise } from "./values.ts";
+import { isoDate, localToday, signedPaise } from "./values.ts";
 import { child, childText, children, parseXml, rawElements, type XmlNode } from "./xml.ts";
 
 export const TAXABILITY_NAMES: Record<Taxability, string> = {
@@ -111,7 +111,7 @@ export function datedRecords(masterXml: string, list: string): DatedRecord[] {
 export const recordOn = (records: DatedRecord[], date: string): DatedRecord | undefined =>
   records.findLast((r) => r.from <= date);
 
-export const today = (): string => new Date().toISOString().slice(0, 10).replaceAll("-", "");
+export const today = (): string => localToday().replaceAll("-", "");
 
 /** Whether the record has rates of its own that one number cannot express. */
 export function complexRates(record: XmlNode): string | null {

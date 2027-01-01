@@ -227,6 +227,56 @@ describe("invoices", () => {
     expect(found.unsupported).toContain("reverse charge");
   });
 
+  test("a back-dated invoice takes the party's details of its own date", async () => {
+    const buyer = fake.ledgers.find((l) => l.name === "Local Buyer")!;
+    buyer.fields["LEDMAILINGDETAILS.LIST"] +=
+      "<LEDMAILINGDETAILS.LIST><APPLICABLEFROM>20250601</APPLICABLEFROM>" +
+      "<STATE>Goa</STATE><COUNTRY>India</COUNTRY></LEDMAILINGDETAILS.LIST>";
+    const made = await post(invoice("sales", true, false, "INV-1"));
+    expect(made.saved.voucher!.party!.state).toBe("Karnataka");
+  });
+
+  test("a party detail left out of an alter is cleared", async () => {
+    const made = await post(invoice("sales", true, false, "INV-1"));
+    const voucher = made.saved.voucher!;
+    expect(voucher.party!.gstin).toBeDefined();
+    const { ledger, state } = voucher.party!;
+    const next = { ...voucher, party: { ledger, state: state! } };
+    const altered = await client.alterVoucher(C, made.tallyId, next);
+    expect(altered.saved.voucher!.party).toEqual(next.party);
+  });
+
+  test("a consumer reads back as unregistered, which is not a difference", async () => {
+    const voucher = invoice("sales", true, false, "INV-1");
+    voucher.party!.registrationType = "consumer";
+    const made = await post(voucher);
+    expect(made.saved.voucher!.party!.registrationType).toBe("unregistered");
+    const next = { ...made.saved.voucher!, party: { ...voucher.party! } };
+    await client.alterVoucher(C, made.tallyId, next);
+  });
+
+  test("previews exactly what will be written, refusing the same things, without writing", async () => {
+    const voucher = invoice("sales", true, false, "INV-1");
+    voucher.party!.registrationType = "consumer";
+    const preview = await client.previewVoucher(C, voucher);
+    expect(preview.party).toMatchObject({
+      state: "Karnataka",
+      placeOfSupply: "Karnataka",
+      registrationType: "unregistered",
+    });
+    expect(imports()).toBe(0);
+    const made = await post(voucher);
+    expect(made.saved.voucher).toEqual(preview);
+
+    const before = imports();
+    const noStock = invoice("sales", false, false, "INV-1");
+    const error = await failure(client.previewVoucher(C, noStock, made.tallyId));
+    expect(error.code).toBe("unsupported");
+    const next = { ...preview, narration: "x" };
+    expect(await client.previewVoucher(C, next, made.tallyId)).toEqual(next);
+    expect(imports()).toBe(before);
+  });
+
   test("marks a number used twice as uncertain", async () => {
     await post(invoice("sales", true, false, "INV-1"));
     const again = await post(invoice("sales", true, false, "INV-1"));
