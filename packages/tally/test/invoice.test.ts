@@ -4,6 +4,7 @@ import type { StockItem, Voucher, VoucherItem, VoucherType } from "@otm/shared";
 
 import { TallyClient, TallyError } from "../src/index.ts";
 import { FakeTally } from "../src/fake.ts";
+import { localToday } from "../src/values.ts";
 
 let fake = new FakeTally();
 let client: TallyClient;
@@ -286,6 +287,32 @@ describe("invoices", () => {
     const next = { ...preview, narration: "x" };
     expect(await client.previewVoucher(C, next, made.tallyId)).toEqual(next);
     expect(imports()).toBe(before);
+  });
+
+  test("refuses a special economic zone party, and changing a party whose address is held", async () => {
+    const made = await post(invoice("sales", true, false, "INV-1"));
+    fake.vouchers[0]!.invoice!.header["BASICBUYERADDRESS.LIST"] =
+      "<BASICBUYERADDRESS.LIST><BASICBUYERADDRESS>1 Road</BASICBUYERADDRESS></BASICBUYERADDRESS.LIST>";
+    const voucher = made.saved.voucher!;
+    const other = {
+      ...voucher,
+      party: { ledger: "Far Buyer" },
+      lines: voucher.lines.map((l) =>
+        l.ledger === "Local Buyer" ? { ...l, ledger: "Far Buyer" } : l,
+      ),
+    };
+    expect((await failure(client.alterVoucher(C, made.tallyId, other))).message).toContain(
+      "address of its party",
+    );
+    fake.ledgers.find((l) => l.name === "Local Buyer")!.fields.ISSEZPARTY =
+      "<ISSEZPARTY>Yes</ISSEZPARTY>";
+    expect((await failure(post(invoice("sales", true, false, "INV-2")))).message).toContain(
+      "special economic zone",
+    );
+  });
+
+  test("today is the date where the PC is, just after midnight too", () => {
+    expect(localToday(new Date(2027, 0, 1, 0, 30))).toBe("2027-01-01");
   });
 
   test("marks a number used twice as uncertain", async () => {
