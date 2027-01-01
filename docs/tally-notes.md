@@ -11,7 +11,11 @@ worked with a licensed TallyPrime (owner's report), but the checks here have not
 | Delete a ledger with nothing inside: `<LEDGER NAME="x" ACTION="Delete"></LEDGER>` | Tally raised an error and stopped. With a `<NAME.LIST><NAME>x</NAME></NAME.LIST>` child the delete works |
 | Export one voucher as an object: `<TYPE>Object</TYPE><SUBTYPE>Voucher</SUBTYPE><ID TYPE="Name">ID: n</ID>` | Tally stopped answering until restarted |
 
-The transport refuses both, and tests check that no operation produces them. Each was seen once; neither was repeated.
+A third, not refused by the transport: a collection export whose filter formula was malformed (an item name holding
+`"` put into `$Name = "..."` without `tdlString`) got no reply, and Tally answered nothing afterwards. The window
+still counted as responding and used no processor, as with a message box waiting (not confirmed). Seen once.
+
+The transport refuses the first two, and tests check that no operation produces them. Each was seen once; neither was repeated.
 
 ## Transport
 
@@ -212,6 +216,55 @@ removes what an interrupted run left.
   Its total equals the stock items' `CLOSINGVALUE`. In this company quantity and rate were empty.
 - That company does not integrate accounts with inventory, and the closing stock in its Profit and Loss is a different
   figure from the Stock Summary. Do not present one as the other.
+
+## GST and stock items (first round, unfinished)
+
+Observed on a company with GST and inventory on, accounts **not** integrated with inventory. The probe stopped
+before test vouchers were written, so nothing here covers writing an invoice.
+
+- `Company` with FETCH gives `ISGSTON`, `ISINVENTORYON`, `ISINTEGRATED`, `ISBATCHWISEON`, `ISMULTIGODOWNON`,
+  `ISBILLWISEON`, `STATENAME`.
+- GST registrations are `TaxUnit` masters: the one with attribute `TAXTYPE="GST"` holds `GSTREGNUMBER`, `STATENAME`
+  and dated `GSTREGISTRATIONDETAILS.LIST` (`FROMDATE`, `STATE`, `PLACEOFSUPPLY`, `REGISTRATIONTYPE`).
+- A voucher type of one's own has an empty `RESERVEDNAME` and names its base in `PARENT`.
+- A duty ledger has `TAXTYPE` `GST`, `GSTDUTYHEAD` (`CGST`, `SGST/UTGST`, `IGST`) and `RATEOFTAXCALCULATION`
+  (may be `0`). Sales and purchase ledgers hold dated `GSTDETAILS.LIST` (`TAXABILITY`, `STATEWISEDETAILS.LIST` with
+  `RATEDETAILS.LIST` per duty head) and dated `HSNDETAILS.LIST` (`HSNCODE`).
+- Invoices already in those books have no stock lines. They have `ISINVOICE` `Yes`, `PERSISTEDVIEW`
+  `Invoice Voucher View`, `LEDGERENTRIES.LIST` (with `RATEDETAILS.LIST` on the sales line), party GSTIN,
+  `PLACEOFSUPPLY`, and `VCHGSTSTATUSISUNCERTAIN` and related flags that can be read.
+
+Stock masters, tried on test items:
+
+- A unit named `OTM-TEST` or `OTM-TESTNos` is refused with "BAD UNIT NAME". An item naming a missing unit or group
+  fails with `EXCEPTIONS`; a delete by name with `NAME.LIST` removed those.
+- An item can be created with no unit and no group.
+- `ACTION="Create"` on an existing name (any capitals) **alters** it. `ACTION="Alter"` on a missing name **creates**.
+- Alter merges top-level fields. `GSTDETAILS.LIST` and `HSNDETAILS.LIST` are **replaced as a whole**.
+- A new `NAME.LIST` renames and keeps the MasterID; aliases not sent again are dropped.
+- Sending only `OPENINGBALANCE` keeps the opening value and changes the rate to match.
+- Opening stock reads back as `OPENINGBALANCE` ` 10 Mth`, `OPENINGRATE` `100.00/Mth`, `OPENINGVALUE` `-1000.00`,
+  with a `BATCHALLOCATIONS.LIST` (`Main Location`, `Primary Batch`) added by Tally. `MASTERID` must be fetched by name.
+
+The smallest item with GST details used here (synthetic):
+
+```xml
+<STOCKITEM NAME="OTM-TEST Item" ACTION="Create">
+  <NAME.LIST><NAME>OTM-TEST Item</NAME></NAME.LIST>
+  <PARENT>OTM-TEST Group</PARENT><BASEUNITS>Nos</BASEUNITS>
+  <GSTAPPLICABLE>&#4; Applicable</GSTAPPLICABLE><GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>
+  <GSTDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM><TAXABILITY>Taxable</TAXABILITY>
+    <SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS>
+    <STATEWISEDETAILS.LIST><STATENAME>&#4; Any</STATENAME>
+      <RATEDETAILS.LIST><GSTRATEDUTYHEAD>IGST</GSTRATEDUTYHEAD>
+        <GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE> 18</GSTRATE></RATEDETAILS.LIST>
+    </STATEWISEDETAILS.LIST></GSTDETAILS.LIST>
+  <HSNDETAILS.LIST><APPLICABLEFROM>20250401</APPLICABLEFROM><HSNCODE>847130</HSNCODE>
+    <SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>
+</STOCKITEM>
+```
+
+(The test items also sent `CGST` and `SGST/UTGST` rate rows of half the rate each.)
 
 ## Still open
 
