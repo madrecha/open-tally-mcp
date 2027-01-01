@@ -3,6 +3,7 @@
  * real one, traps included (see docs/tally-notes.md), and understands only what this package sends.
  */
 import { dueDate } from "./parse.ts";
+import { tdlString } from "./xml.ts";
 import { compactDate, isoDate, signedPaise } from "./values.ts";
 import {
   child,
@@ -555,7 +556,7 @@ export class FakeTally {
         .map((v) => this.#voucherXml(v))
         .join("");
     } else if (type === "Bill") {
-      items = this.#bills(period.to);
+      items = this.#bills(period.to, filter);
     }
     return (
       "<ENVELOPE><BODY><DESC><CMPINFO><LEDGER>0</LEDGER></CMPINFO></DESC>" +
@@ -757,7 +758,7 @@ export class FakeTally {
     );
   }
 
-  #bills(asOf: string): string {
+  #bills(asOf: string, filter: string): string {
     const bills = new Map<
       string,
       { party: string; name: string; date: string; due: string; amount: number }
@@ -782,6 +783,11 @@ export class FakeTally {
       }
     }
     return [...bills.values()]
+      .filter(
+        (b) =>
+          filter === "" ||
+          filter === `$Name = ${tdlString(b.name)} AND $Parent = ${tdlString(b.party)}`,
+      )
       .filter((b) => b.amount !== 0)
       .map(
         (b) =>

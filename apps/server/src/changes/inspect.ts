@@ -33,7 +33,15 @@ import {
 } from "@otm/tally";
 
 import type { OwnLedgers } from "../store/own.ts";
-import { checkExport, checkItems, checkNumber, checkTax, preview } from "./invoice.ts";
+import {
+  addBill,
+  checkExport,
+  checkItems,
+  checkNewBills,
+  checkNumber,
+  checkTax,
+  preview,
+} from "./invoice.ts";
 import {
   comparedAs,
   error,
@@ -189,6 +197,12 @@ async function inspectVoucher(
     if (current) messages.push(...checkLocked(current, after));
     if (after.party && isInvoice(after.type)) {
       messages.push(...checkExport(after.party));
+      // Before the preview, so that the bill is seen and approved with the rest.
+      if (request.operation === "create" && !refusalsOnly && !hasErrors(messages)) {
+        const billed = await addBill(client, company, after, ledgers);
+        messages.push(...billed.messages);
+        after = billed.voucher;
+      }
       if (!hasErrors(messages)) {
         const written = await preview(client, company, after, current);
         messages.push(...written.messages);
@@ -196,6 +210,8 @@ async function inspectVoucher(
       }
       if (!hasErrors(messages) && !refusalsOnly) {
         messages.push(...(await checkTax(client, company, after)));
+        // On a change the bill is usually the entry's own.
+        if (!current) messages.push(...(await checkNewBills(client, company, after)));
       }
     }
     if (!hasErrors(messages) && !refusalsOnly) {

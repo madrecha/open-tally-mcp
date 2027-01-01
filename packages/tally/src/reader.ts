@@ -230,6 +230,37 @@ export class TallyReader {
     };
   }
 
+  /** Whether the company and this ledger are both set to keep balances bill by bill. */
+  async isBillWise(company: string, masterId: number): Promise<boolean> {
+    if (!(await this.companyTaxInfo(company)).billWise) return false;
+    const { nodes } = await this.masters(
+      company,
+      "Ledger",
+      "LEDGER",
+      "NAME,ISBILLWISEON",
+      `$MasterID = ${masterId}`,
+    );
+    return childText(nodes[0], "ISBILLWISEON") === "Yes";
+  }
+
+  /** Whether the party already has a bill of this name. */
+  async hasBill(company: string, party: string, name: string): Promise<boolean> {
+    await this.requireCompany(company);
+    const xml = await this.transport.send(
+      collectionRequest({
+        type: "Bill",
+        fetch: "NAME,PARENT",
+        company,
+        filter: `$Name = ${tdlString(name)} AND $Parent = ${tdlString(party)}`,
+      }),
+    );
+    const same = (a: string, b: string): boolean =>
+      a.trim().toLowerCase() === b.trim().toLowerCase();
+    return collectionItems(xml, "BILL").some(
+      (node) => same(masterName(node), name) && same(childText(node, "PARENT"), party),
+    );
+  }
+
   /** One answer for each name Tally has, with the details in force on `asOf` (default: today). */
   async ledgerTaxInfo(
     company: string,

@@ -433,7 +433,12 @@ invoice, changes, refusals, an edit made in Tally in between, and hidden details
 
 - A voucher type numbered by hand gives a voucher sent without a number none. The app warns for sales and credit
   notes, which Tally then marks uncertain.
-- A bill-wise party's invoice sent without a bill allocation is recorded On Account.
+- A bill-wise party's invoice sent without a bill allocation is recorded On Account. The app therefore
+  adds a new bill, named after the invoice number, to a new sale or purchase.
+- `New Ref` with a name the party already has is saved as `Agst Ref`, adding to the old bill. `Agst Ref` with a name it
+  does not have is saved as `New Ref`. Another party's bill of the same name does not matter. A bill
+  paid in full is joined too, but the `Bill` collection no longer lists it, so the app can warn only of open ones.
+- In Education mode a `REFERENCEDATE` other than the 1st, 2nd or 31st is dropped without an error.
 - The debits of a sale with a round-off taking something off add up to more than the customer owes (342.19 for an
   invoice of 342.00), so an invoice's total is taken from the party's line.
 - The slow reads are the searches of the year's vouchers (the same number used before) and the full ledger list. In a

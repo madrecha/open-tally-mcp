@@ -159,7 +159,9 @@ GST sales, purchases, credit and debit notes, stock items, skills over MCP (#16)
 - Tried on the real Tally through the client: all four kinds and stock items, created, changed and deleted.
 - Tried together: the whole app on the real Tally (`apps/server/scripts/real-app.ts`), and the web page with the real
   server and the fake Tally.
-- To decide: whether a sale or purchase to a bill-wise party without a bill should get a new bill named after its number.
+- Decided by the owner: a new sale or purchase to a bill-wise party gets a new bill named after its number. Where the
+  number is not known before posting, it stays On Account with a warning. Tried on the real Tally: the bill shows in
+  outstanding for a sale and a purchase.
 - Not tried: licensed Tally, accounts integrated with inventory, changing invoices typed on Tally's screens, a real AI
   app or the built EXE with the new features. Refusals of SEZ, reverse charge, export, batches and godowns were tried
   only with the fake Tally.

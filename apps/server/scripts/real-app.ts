@@ -31,7 +31,8 @@ const FAILURES = ".local/real-app-failures.txt";
 const ITEM = `${P} App Item`;
 const OTHER = `${P} App Item B`;
 const DATE = "1 Dec 2025";
-const EARLIER = "28 Nov 2025";
+// Education mode drops a reference date that is not the 1st, 2nd or 31st.
+const EARLIER = "1 Nov 2025";
 const RUN = Date.now().toString(36).slice(-4);
 
 // --- the app ---------------------------------------------------------------
@@ -239,8 +240,10 @@ function invoice(type: Type, goods: boolean, far: boolean): Record<string, unkno
   const ledger = `${P} ${sale ? "Sales" : "Purchase"}${goods ? "" : " Service"}`;
   // 289.99 of goods or 1000 of services, at 18%.
   const tax = taxes(far, goods ? 52.2 : 180);
-  const reference = type === "sales" ? {} : { reference: `${P}-${RUN}`, reference_date: EARLIER };
   const note = type === "credit_note" || type === "debit_note";
+  // Each purchase its own, as its bill is named after it.
+  const supplier = note ? `${P}-${RUN}` : `${P}-${RUN}-B${++numbered}`;
+  const reference = type === "sales" ? {} : { reference: supplier, reference_date: EARLIER };
   return {
     type,
     date: DATE,
@@ -314,6 +317,36 @@ async function masters(home: string): Promise<void> {
   });
 }
 
+/** The new bill that a sale or purchase gets by itself, where its number is known. */
+function billsOf(type: Type, args: Record<string, unknown>): string[] {
+  const name = type === "sales" ? args.voucher_number : args.reference;
+  return (type === "sales" || type === "purchase") && name
+    ? [`bill "${name as string}" (new)`]
+    : [];
+}
+
+async function newBills(): Promise<void> {
+  for (const [kind, type, label] of [
+    ["receivable", "sales", "sales, services, in-state"],
+    ["payable", "purchase", "purchase, services, in-state"],
+  ] as const) {
+    const draft = posted.get(label);
+    const after = draft?.after as Voucher | undefined;
+    const name = type === "sales" ? after?.voucherNumber : after?.reference;
+    if (!after || !name) continue;
+    await attempt(`outstanding: the new bill of a ${type}`, async () => {
+      const { text } = await tool("get_outstanding", { kind, party: after.party!.ledger });
+      return has(`outstanding ${type}`, text, `bill "${name}"`, "₹1,180.00");
+    });
+  }
+  await attempt("a supplier's number entered again warns", async () => {
+    const { reference } = posted.get("purchase, services, in-state")!.after as Voucher;
+    const args = { ...invoice("purchase", false, false), reference };
+    const { text } = await tool("save_voucher", args);
+    return has("bill used", text, `already has a bill "${reference}"`);
+  });
+}
+
 async function invoices(): Promise<void> {
   for (const type of TYPES) {
     for (const [goods, far] of [
@@ -341,6 +374,7 @@ async function invoices(): Promise<void> {
             ...(far ? [`${P} IGST`] : [`${P} CGST`, `${P} SGST`]),
             ...(goods ? [ITEM, OTHER, "₹200.00", "₹89.99"] : ["₹1,000.00"]),
             `total ${goods ? TOTALS.goods : TOTALS.services}`,
+            ...billsOf(type, args),
             `"${args.party as string}": ${goods ? "₹342.00" : "₹1,180.00"}`,
           ) &&
           !text.includes("GST-uncertain") &&
@@ -448,7 +482,8 @@ async function refusals(): Promise<void> {
     const { text, error } = await tool("save_voucher", args);
     return error && has("amount", text, "₹200.00");
   });
-  const number = `${P}-${RUN}`;
+  // Not the bill name of the notes: Tally would add the sale to that bill.
+  const number = `${P}-${RUN}W`;
   await attempt("wrong tax warns, posts, and is said to be GST-uncertain", async () => {
     const args = invoice("sales", false, true);
     args.taxes = taxes(true, 280);
@@ -601,6 +636,7 @@ async function run(): Promise<void> {
   }
   console.log(`      invoice numbers typed by hand: ${[...byHand].join(", ") || "none"}`);
   await invoices();
+  await newBills();
   await roundedTotal();
   await changes();
   await refusals();

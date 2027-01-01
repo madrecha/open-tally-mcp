@@ -107,7 +107,7 @@ const pageSale = (change: Partial<VoucherInput> = {}) =>
 
 describe("invoices", () => {
   test("the sides, the total and the party details are worked out, and it posts", async () => {
-    const saved = await ok("save_voucher", sale());
+    const saved = await ok("save_voucher", sale({ voucher_number: "S-1" }));
     expect(saved).toContain("DRAFT SAVED");
     expect(saved).not.toContain("Warnings:");
     const draft = newest();
@@ -385,6 +385,104 @@ test("the page can clear a party's GSTIN on an alter, which an AI's change keeps
   const done = await h.core.changes.approve(edited.id, edited.revision);
   expect(done.tallyResult).toMatchObject({ ok: true });
   expect(await ok("get_voucher", { id })).not.toContain("GSTIN");
+});
+
+describe("the new bill of a sale or purchase", () => {
+  const billsOf = (draft: Draft) =>
+    draft.target === "voucher" ? draft.after?.lines.flatMap((l) => l.bills ?? []) : undefined;
+  const bill = (name: string) => [{ type: "new" as const, name, amountPaise: 236_00 }];
+  const bought = (change = {}) =>
+    sale({ type: "purchase", party: "Local Seller", ledger: "Purchase", ...change });
+
+  test("is named after the invoice number, shown before approval and posted", async () => {
+    const text = await ok("save_voucher", sale({ voucher_number: "S-1" }));
+    expect(text).toContain('bill "S-1" (new): ₹236.00');
+    expect(text).not.toContain("On Account");
+    const done = await h.core.changes.approve(newest().id, newest().revision);
+    expect(done.tallyResult).toMatchObject({ ok: true });
+    expect(await ok("get_outstanding", { kind: "receivable" })).toContain('bill "S-1"');
+  });
+
+  test("is named after the supplier's number on a purchase, not ours", async () => {
+    await ok("save_voucher", bought({ reference: "SP-1", voucher_number: "P-9" }));
+    expect(billsOf(newest())).toEqual(bill("SP-1"));
+    expect(await ok("save_voucher", bought({ voucher_number: "P-10" }))).toContain(
+      'On Account for "Local Seller", as no supplier\'s invoice number',
+    );
+  });
+
+  test("without a number it is On Account with a warning, until the page adds one", async () => {
+    expect(await ok("save_voucher", sale())).toContain('On Account for "Local Buyer"');
+    const draft = newest();
+    if (draft.target !== "voucher") throw new Error("Not a voucher.");
+    expect(billsOf(draft)).toEqual([]);
+    const edit = (revision: number, after: NonNullable<typeof draft.after>) =>
+      h.core.changes.edit(draft.id, { target: "voucher", revision, after });
+    const added = await edit(1, { ...draft.after!, voucherNumber: "S-1" });
+    expect(billsOf(added)).toEqual(bill("S-1"));
+    expect(added.validationMessages.map((m) => m.message).join()).not.toContain("On Account");
+    if (added.target !== "voucher") throw new Error("Not a voucher.");
+    // The form sends the old bill back with the corrected number.
+    const corrected = await edit(2, { ...added.after!, voucherNumber: "S-2" });
+    expect(billsOf(corrected)).toEqual(bill("S-2"));
+  });
+
+  test("warns when the party already has a bill of that name, also if it came after the draft", async () => {
+    await ok("save_voucher", bought({ reference: "SP-1" }));
+    const first = newest();
+    const other = { reference: "SP-1", date: "2 Apr 2026" };
+    expect(await ok("save_voucher", bought(other))).not.toContain("already has a bill");
+    const second = drafts().find((d) => d.id !== first.id)!;
+    await h.core.changes.approve(first.id, first.revision);
+    await expect(h.core.changes.approve(second.id, second.revision)).rejects.toMatchObject({
+      status: 409,
+      details: [expect.stringContaining('"Local Seller" already has a bill "SP-1"')],
+    });
+    // Another supplier may use the same number.
+    expect(await ok("save_voucher", bought({ ...other, party: "Far Seller" }))).not.toContain(
+      "already has a bill",
+    );
+    // Once read, it is the user's decision.
+    const again = h.core.changes.getDraft(second.id)!;
+    expect((await h.core.changes.approve(again.id, again.revision)).status).toBe("posted");
+  });
+
+  test("gives way to the bill or On Account that was asked for", async () => {
+    await ok("save_voucher", sale({ voucher_number: "S-1", bill: "B-7" }));
+    expect(billsOf(newest())).toEqual(bill("B-7"));
+    const draft = newest();
+    if (draft.target !== "voucher") throw new Error("Not a voucher.");
+    const edited = await h.core.changes.edit(draft.id, {
+      target: "voucher",
+      revision: 1,
+      after: { ...draft.after!, voucherNumber: "S-2" },
+    });
+    expect(billsOf(edited)).toEqual(bill("B-7"));
+    await ok(
+      "save_voucher",
+      sale({ date: "2 Apr 2026", voucher_number: "S-3", bill_type: "on_account" }),
+    );
+    expect(drafts().flatMap((d) => billsOf(d) ?? [])).toContainEqual({
+      type: "on_account",
+      amountPaise: 236_00,
+    });
+  });
+
+  test("is not added for a party or company not kept bill by bill, nor to a note or a change", async () => {
+    direct();
+    const plain = h.fake.ledgers.find((l) => l.name === "Local Buyer")!;
+    const flag = plain.fields.ISBILLWISEON!;
+    plain.fields.ISBILLWISEON = "<ISBILLWISEON>No</ISBILLWISEON>";
+    await ok("save_voucher", sale({ voucher_number: "S-1" }));
+    expect(billsOf(newest())).toEqual([]);
+    plain.fields.ISBILLWISEON = flag;
+    await ok("save_voucher", { id: await entryIdOf(), narration: "Again" });
+    await ok("save_voucher", sale({ type: "credit_note", voucher_number: "C-1" }));
+    h.fake.gst.billWise = false;
+    await ok("save_voucher", sale({ date: "2 Apr 2026", voucher_number: "S-2" }));
+    expect(drafts()).toHaveLength(4);
+    expect(drafts().flatMap((d) => billsOf(d) ?? [])).toEqual([]);
+  });
 });
 
 test("an invoice changed through lines keeps its bill references", async () => {

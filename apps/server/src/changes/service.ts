@@ -41,7 +41,7 @@ import {
   signature,
   type Inspection,
 } from "./inspect.ts";
-import { GST_UNCERTAIN, NUMBER_UNCHECKED } from "./invoice.ts";
+import { GST_UNCERTAIN, NUMBER_UNCHECKED, renameBill } from "./invoice.ts";
 import { findInTally, type Finding } from "./outcome.ts";
 import { loose } from "./shared.ts";
 import { stockChanges } from "./stock.ts";
@@ -739,7 +739,11 @@ export class Changes implements ChangeService {
       if (resolveMode(this.deps.settings(), draft.company) === "read_only") {
         throw new ChangeError(409, READ_ONLY);
       }
-      const inspection = await this.#ask(() => this.#inspect(requestOf(stored, request.after)));
+      const after =
+        draft.target === "voucher" && request.target === "voucher" && draft.operation === "create"
+          ? renameBill(VoucherSchema.parse(draft.after), request.after)
+          : request.after;
+      const inspection = await this.#ask(() => this.#inspect(requestOf(stored, after)));
       if (inspection.alterId !== stored.alterId) throw new ChangeError(409, CHANGED_SINCE);
       if (hasErrors(inspection.messages) || inspection.after === null) {
         throw refusal(inspection.messages);

@@ -321,7 +321,9 @@ const saveVoucher: Tool = {
       },
     },
     narration: textField("What the entry is for."),
-    bill: textField("Bill number of the party in this entry."),
+    bill: textField(
+      "Bill number of the party in this entry. Left out on a sale or purchase: a new bill under the invoice number.",
+    ),
     bill_type: choiceField(["new", "against", "advance", "on_account"]),
     payment_method: choiceField(Object.keys(METHODS), "How the bank paid or received."),
     instrument_number: textField("Cheque or transaction number."),

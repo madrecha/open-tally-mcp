@@ -12,6 +12,9 @@ Use `save_voucher` with one of these types. Give the tax as amounts: the app nev
 Put that invoice's date in `reference_date`. For a note against an invoice, give `bill` with
 its bill name.
 
+A sale or purchase for a party kept bill by bill gets a new bill named after `voucher_number`, or on
+a purchase `reference`. Give `bill` for another name, or `bill_type: "on_account"` for no bill.
+
 ## Steps
 
 1. `find_master` for the party, each item (`kind: "stock_item"`), the sales or purchase ledger
@@ -96,6 +99,10 @@ A warning does not stop the entry. Tell the user each one before they approve.
   entry.
 - No invoice number: Tally does not number this type in this company. Ask the user for the next
   number, save again with `voucher_number`, and ask them to reject the first draft.
+- Amount will be On Account: no number is known to name the bill after. On a purchase ask for the
+  supplier's invoice number; on a sale give `bill` only if the user wants one.
+- The party already has a bill of that name: the invoice may be entered already. Look with
+  `search_vouchers` and tell the user.
 - Voucher number already used: use another, or leave `voucher_number` out.
 - Voucher number over 16 characters on a sale or credit note: GST allows 16. Use a shorter one.
 

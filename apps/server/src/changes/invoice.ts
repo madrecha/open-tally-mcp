@@ -9,6 +9,7 @@ import {
   expectedAmountPaise,
   formatMoney,
   isInvoice,
+  partySide,
   quoted,
   type GstFacts,
   type InvoiceType,
@@ -21,6 +22,7 @@ import {
   matchItems,
   TallyError,
   type CompanyTaxInfo,
+  type LedgerInfo,
   type LedgerTaxInfo,
   type StockItemDetail,
   type TallyClient,
@@ -104,6 +106,108 @@ export async function checkItems(
     checked.push(out);
   }
   return { items: checked, messages };
+}
+
+const BILL_NAME_MAX = 200;
+
+/** What a new bill of this entry is called: our number on a sale, the supplier's on a purchase. */
+function billNameOf(voucher: Voucher): string | undefined {
+  const number =
+    voucher.type === "sales"
+      ? voucher.voucherNumber
+      : voucher.type === "purchase"
+        ? voucher.reference
+        : undefined;
+  return number?.trim() || undefined;
+}
+
+/**
+ * A new sale or purchase for a party kept bill by bill gets a new bill, as on Tally's own screen.
+ * Sent without one, Tally records it On Account, and it never shows as a bill that is due.
+ */
+export async function addBill(
+  client: TallyClient,
+  company: string,
+  voucher: Voucher,
+  ledgers: readonly LedgerInfo[],
+): Promise<{ voucher: Voucher; messages: ValidationMessage[] }> {
+  const { type, party, lines } = voucher;
+  const none = { voucher, messages: [] };
+  if ((type !== "sales" && type !== "purchase") || !party) return none;
+  const own = lines.filter(
+    (l) => loose(l.ledger) === loose(party.ledger) && l.side === partySide(type),
+  );
+  const [line, second] = own;
+  // Split over several lines, or with a bill already given: what was asked for stays.
+  if (!line || second || line.bills?.length) return none;
+  const ledger = matchName(ledgers, party.ledger);
+  if (!ledger || !(await client.isBillWise(company, ledger.masterId))) return none;
+  const name = billNameOf(voucher);
+  if (name === undefined || name.length > BILL_NAME_MAX) {
+    // A number that Tally gives is known only after posting.
+    const give =
+      type === "sales"
+        ? "the invoice number is not known yet. To track it as a bill, give the number or a bill name."
+        : "no supplier's invoice number is given. To track it as a bill, give it as the reference.";
+    return {
+      voucher,
+      messages: [
+        warning(`The amount will be On Account for ${quoted(party.ledger)}, as ${give}`, "lines"),
+      ],
+    };
+  }
+  const billed = {
+    ...line,
+    bills: [{ type: "new" as const, name, amountPaise: line.amountPaise }],
+  };
+  return {
+    voucher: { ...voucher, lines: lines.map((l) => (l === line ? billed : l)) },
+    messages: [],
+  };
+}
+
+/**
+ * Tally does not refuse a new bill whose name the party already has: it quietly adds the entry to the
+ * old bill. On a purchase it is often the same supplier's invoice entered twice.
+ */
+export async function checkNewBills(
+  client: TallyClient,
+  company: string,
+  voucher: Voucher,
+): Promise<ValidationMessage[]> {
+  if (voucher.type !== "sales" && voucher.type !== "purchase") return [];
+  const messages: ValidationMessage[] = [];
+  for (const { ledger, bills } of voucher.lines) {
+    for (const { type, name } of bills ?? []) {
+      if (type !== "new" || !name || !(await client.hasBill(company, ledger, name))) continue;
+      messages.push(
+        warning(
+          `${quoted(ledger)} already has a bill ${quoted(name)}, so Tally would add this entry to ` +
+            "it. Check that this invoice has not been entered before, or give another bill name.",
+          "lines",
+        ),
+      );
+    }
+  }
+  return messages;
+}
+
+/** When the user corrects the invoice number of a draft, a new bill named after it follows. */
+export function renameBill(shown: Voucher, edited: Voucher): Voucher {
+  const old = billNameOf(shown);
+  const name = billNameOf(edited);
+  if (!old || !name || name === old || name.length > BILL_NAME_MAX) return edited;
+  return {
+    ...edited,
+    lines: edited.lines.map((l) =>
+      l.bills && loose(l.ledger) === loose(edited.party?.ledger ?? "")
+        ? {
+            ...l,
+            bills: l.bills.map((b) => (b.type === "new" && b.name === old ? { ...b, name } : b)),
+          }
+        : l,
+    ),
+  };
 }
 
 /** The client knows an export by the party's country; the voucher can say it too. */
