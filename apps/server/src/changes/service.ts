@@ -154,6 +154,9 @@ export class Changes implements ChangeService {
       return { status: "refused", messages: inspection.messages };
     }
 
+    const waiting = this.#sameDeletion(request, inspection);
+    if (waiting) return { status: "draft", draft: waiting, url: this.deps.draftUrl(waiting.id) };
+
     const twin = this.#earlierTwin(request.company, inspection, OPEN_OR_POSTED);
     if (twin) inspection.messages.push(twin);
     // A warning after posting would be too late, so a likely second copy waits for the user.
@@ -175,6 +178,19 @@ export class Changes implements ChangeService {
     }
     this.deps.drafts.move(id, "draft", "approved");
     return this.#post(id);
+  }
+
+  /**
+   * Asking again to delete an entry that already waits for the user gives that draft, so that the
+   * request can be repeated safely. Not one made before the entry last changed in Tally.
+   */
+  #sameDeletion(request: ChangeRequest, inspection: Inspection): Draft | null {
+    const { company, target, operation } = request;
+    const { tallyKey, alterId } = inspection;
+    if (operation !== "delete" || tallyKey === null) return null;
+    if (resolveMode(this.deps.settings(), company) === "direct") return null;
+    const waiting = this.deps.drafts.waitingDelete(company, target, tallyKey);
+    return waiting?.alterId === alterId ? waiting.draft : null;
   }
 
   /** A recent or waiting request of our own for the same entry, which Tally may not show yet. */

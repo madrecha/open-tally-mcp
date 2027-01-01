@@ -195,6 +195,21 @@ export class DraftStore {
       .map(fromRow);
   }
 
+  /** A deletion of this entry that still waits for the user. */
+  waitingDelete(
+    company: string,
+    target: "voucher" | "ledger",
+    tallyKey: string,
+  ): StoredDraft | null {
+    const row = this.db
+      .query<Row, [string, string, string]>(
+        "SELECT * FROM drafts WHERE status = 'draft' AND company = ? AND target = ? " +
+          "AND operation = 'delete' AND tally_key = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      )
+      .get(company, target, tallyKey);
+    return row ? fromRow(row) : null;
+  }
+
   countPending(): number {
     return this.#count("draft");
   }

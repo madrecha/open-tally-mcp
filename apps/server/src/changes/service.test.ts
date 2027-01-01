@@ -293,6 +293,51 @@ describe("modes and scope", () => {
     expect((await submit(create({ date: "2026-04-02" }))).status).toBe("draft");
   });
 
+  test("asking again to delete an entry gives the waiting draft, until it is resolved", async () => {
+    const entry = handmade();
+    const request: ChangeRequest = {
+      target: "voucher",
+      operation: "delete",
+      company: h.company,
+      targetId: h.fake.guid(entry.masterId),
+      date: "2026-04-02",
+    };
+    const first = await pending(request);
+    const again = await pending(request);
+    expect(again.id).toBe(first.id);
+    await h.core.changes.reject(first.id);
+    expect((await pending(request)).id).not.toBe(first.id);
+  });
+
+  test("a deletion of a ledger is not repeated either", async () => {
+    const request: ChangeRequest = {
+      target: "ledger",
+      operation: "delete",
+      company: h.company,
+      targetId: "Capital",
+    };
+    expect((await pending(request)).id).toBe((await pending(request)).id);
+  });
+
+  test("Direct Write does not answer a deletion with an older waiting draft", async () => {
+    const entry = handmade();
+    const request: ChangeRequest = {
+      target: "voucher",
+      operation: "delete",
+      company: h.company,
+      targetId: h.fake.guid(entry.masterId),
+      date: "2026-04-02",
+    };
+    const waiting = await pending(request);
+    direct();
+    const posted = await submit(request);
+    expect(posted.status).toBe("posted");
+    expect(draftOf(posted).id).not.toBe(waiting.id);
+    const repeat = await submit(request);
+    expect(repeat.status).toBe("refused");
+    expect(imports(h.fake)).toBe(1);
+  });
+
   test("Read Only refuses, and a later switch stops a waiting draft", async () => {
     const draft = await pending();
     h.core.settings.update({ mode: "read_only" });
