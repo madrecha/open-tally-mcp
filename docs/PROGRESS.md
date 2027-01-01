@@ -31,6 +31,9 @@ and that it also works on another PC with a licensed TallyPrime.
 - Done: links to Jamku PMS and Jamku Portal on the web page and README.
 - Done: Windows notification when Tally disconnects (issue #2). The owner chose a check every 30 seconds. The owner saw the popup from a trial script. Clicking it, and the
   installed app noticing a closed Tally, have not been tried.
+- Done: issues #6, #7, #9, #12, #13, #14 and #15. Checked by tests and, for #6 and #7, in a headless browser on the
+  mock server. Not tried on the real Tally, from an AI app, or in the installed app. Worth trying there: a balance
+  for a period starting mid-month, a narration with the suffix, and **Compare** on a real duplicate.
 - Open, raised with the owner: emptying address, state, country, pincode or GSTIN in the web page does not remove the
   value from Tally (already so in `0.1.0`). Test how Tally takes an empty value in the dated records before fixing.
 - `0.2.0` is not released: `package.json` is still `0.1.0`.

@@ -10,6 +10,15 @@ Not released yet.
 - The web page links to Jamku PMS and Jamku Portal, made by the same team.
 - A ledger's contact details can be read, added, changed and removed: contact name, phone, mobile,
   fax, e-mail, CC and website. With private details hidden, AI apps see all but the website as hidden.
+- A new **What can I ask?** page, with ready requests to copy into your AI app and a short form that
+  writes one.
+- A suspected duplicate can be compared side by side with the entry waiting for approval.
+- You can set your name or team ID in Settings. It is added to the narration of entries AI apps
+  prepare.
+- AI apps can ask for just a ledger's balance, which is much faster than a full statement, and can
+  list the newest entries first.
+- Asking again to delete an entry no longer makes a second draft.
+- The reading tools tell AI apps that they change nothing.
 
 ## 0.1.0
 
