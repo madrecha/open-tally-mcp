@@ -6,9 +6,10 @@ into Tally.
 Brought to you with ❤️ by the team behind [Jamku PMS](https://madrecha.com/jamku) and
 [Jamku Portal](https://portal.jamku.app/).
 
-**Beta 1 is being tried by invited testers. There is no public download yet.** It has been tried with
-TallyPrime, licensed and in Education mode, and one AI app (OpenCode). Use it with a copy of your
-company, not your live books.
+**This is a beta. Download the installer from the [releases page](https://github.com/madrecha/open-tally-mcp/releases).**
+It is not signed, so Windows shows a warning. It has been tried with TallyPrime, licensed and in
+Education mode, and one AI app (OpenCode). GST invoices and stock items have been tried in Education
+mode only. Use it with a copy of your company, not your live books.
 
 ## For accountants
 
@@ -56,7 +57,7 @@ There are limits to what the program can protect against. See [SECURITY.md](SECU
 
 ### Where things stand
 
-There is no release date. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+This is a beta, and there is no date for a final version. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Help
 

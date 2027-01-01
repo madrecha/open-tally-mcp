@@ -1,7 +1,14 @@
 # Releasing
 
-**Do not release yet.** Install, update and uninstall work with unsigned test builds. Signing and a real GitHub
-release have never been run.
+Install, update and uninstall work with unsigned test builds. Signing, and updating from a real GitHub release, have
+never been run.
+
+**Unsigned betas**, such as `0.3.0`, are published by hand as a GitHub **pre-release** holding only the installer and its
+checksum. Never add `releases.win.json` or the packages: installed copies would download them every day and refuse them
+for having no signature. As a pre-release it is also skipped by `bun run release`, which looks for the last signed one.
+1. Download the `unsigned-release` build of the commit and check it with `gh attestation verify`.
+2. On Windows: `bun run release --dry-run --from <build folder>`.
+3. `gh release create v<version> --prerelease --target <commit>` with `OpenTallyMCP-Setup.exe`.
 
 The release command is `bun run release` (`scripts/release.ts`), the unsigned build is made by
 `.github/workflows/release.yml`, and updates are in `apps/server/src/update`. App id `Madrecha.OpenTallyMCP`; data

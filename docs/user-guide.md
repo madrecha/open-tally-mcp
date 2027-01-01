@@ -1,7 +1,8 @@
 # Open Tally MCP: user guide
 
-> **Version 0.3.0, for invited testers.** There is no public download. It has been tried with TallyPrime,
-> licensed and in Education mode, and with one AI app (OpenCode). Parts
+> **Version 0.3.0, a beta.** Download it from the [releases page](https://github.com/madrecha/open-tally-mcp/releases).
+> It has been tried with TallyPrime, licensed and in Education mode, and with one AI app (OpenCode). GST invoices and
+> stock items have been tried in Education mode only, and not yet from an AI app. Parts
 > marked *(not tried yet)* have not been tried on a real PC. Use it with a copy of your company, not your live books, and keep your own Tally backup.
 
 All names and figures here are made up.
@@ -40,11 +41,11 @@ If Tally is in **Education mode**, it takes entries dated only the 1st, 2nd or 3
 
 ## Install
 
-1. Run the installer. It installs for your Windows user only; no administrator password is needed.
+1. Download `OpenTallyMCP-Setup.exe` from the [releases page](https://github.com/madrecha/open-tally-mcp/releases) and run it. It installs for your Windows user only; no administrator password is needed.
 2. The Open Tally MCP page opens in your browser. If it does not, start **Open Tally MCP** from the Start menu.
 
 The installer is not signed. Windows may say "Windows protected your PC" and show an unknown publisher. Go on
-(**More info**, then **Run anyway**) only if you got the installer directly from the person who invited you. Later
+(**More info**, then **Run anyway**) only if you downloaded it from the page above. Later
 versions are meant to be signed by **Madrecha Solutions Private Limited**.
 
 The page opens only through the program. If it says **Please open this page again from the app**, close the tab and
@@ -257,7 +258,7 @@ Check figures that matter against Tally itself. An AI can misread a question or 
 ## Updates
 
 Once installed, the program looks for a new version shortly after it starts and then once a day. *(Updating from
-GitHub has not been tried yet.)*
+GitHub has not been tried yet.)* It installs only signed versions, and does not find unsigned betas such as 0.3.0. To get one, quit the program from its icon and run the new installer. *(Installing over an older version this way has not been tried yet.)*
 
 On **Settings > Updates**:
 
