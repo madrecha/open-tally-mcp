@@ -434,8 +434,8 @@ invoice, changes, refusals, an edit made in Tally in between, and hidden details
 - A voucher type numbered by hand gives a voucher sent without a number none. The app warns for sales and credit
   notes, which Tally then marks uncertain.
 - A bill-wise party's invoice sent without a bill allocation is recorded On Account.
-- A voucher's total here is the sum of its debits. With a round-off taking something off a sale, that is more than
-  what the customer owes: 342.19 for an invoice of 342.00.
+- The debits of a sale with a round-off taking something off add up to more than the customer owes (342.19 for an
+  invoice of 342.00), so an invoice's total is taken from the party's line.
 - The slow reads are the searches of the year's vouchers (the same number used before) and the full ledger list. In a
   company that answers a ledger list in 0.07s, an invoice with stock and its own number takes about 3s to draft and 3.5s to approve.
   Approving makes the checks once more, then looks only for reasons to refuse, posts and reads back.

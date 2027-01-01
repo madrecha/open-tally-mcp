@@ -256,8 +256,8 @@ function invoice(type: Type, goods: boolean, far: boolean): Record<string, unkno
   };
 }
 
-// The total of a voucher is that of its debits, so it counts a round-off taken off twice.
-const TOTALS = { goods: "₹342.19", services: "₹1,180.00" };
+// The goods come to 342.19, rounded down to 342.
+const TOTALS = { goods: "₹342.00", services: "₹1,180.00" };
 
 // --- the checks ------------------------------------------------------------
 
@@ -369,6 +369,24 @@ const asInput = ({ lines, items, ...rest }: Voucher): VoucherInput => ({
     : {}),
 });
 
+async function roundedTotal(): Promise<void> {
+  const sale = posted.get("sales, goods, in-state");
+  if (!sale) return check("no rounded sale to look for", false);
+  await attempt(
+    "a sale rounded down has the party's amount as total, and is found by it",
+    async () => {
+      const id = entryOf(sale);
+      const shown = await tool("get_voucher", { id });
+      const found = await tool("search_vouchers", {
+        amount: 342,
+        voucher_type: "Sales",
+        period: "December 2025",
+      });
+      return has("rounded total", shown.text, "total ₹342.00") && has("by amount", found.text, id);
+    },
+  );
+}
+
 async function changes(): Promise<void> {
   const sale = posted.get("sales, goods, in-state");
   if (!sale) return check("changes: there is no sale to change", false);
@@ -397,7 +415,7 @@ async function changes(): Promise<void> {
       done.draft.status === "posted" &&
       now.narration === narration &&
       now.voucher?.items?.[0]?.quantity === "3" &&
-      now.totalPaise === 460_19
+      now.totalPaise === 460_00
     );
   });
   await attempt("page edit (PUT): the GSTIN cleared", async () => {
@@ -583,6 +601,7 @@ async function run(): Promise<void> {
   }
   console.log(`      invoice numbers typed by hand: ${[...byHand].join(", ") || "none"}`);
   await invoices();
+  await roundedTotal();
   await changes();
   await refusals();
   await alteredInTally();
