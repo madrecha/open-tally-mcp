@@ -1,6 +1,6 @@
 # Open Tally MCP: user guide
 
-> **Beta 1 (version 0.1.0), for invited testers.** There is no public download. It has been tried with TallyPrime,
+> **Version 0.2.0, for invited testers.** There is no public download. It has been tried with TallyPrime,
 > licensed and in Education mode, and with one AI app (OpenCode). Parts
 > marked *(not tried yet)* have not been tried on a real PC. Use it with a copy of your company, not your live books, and keep your own Tally backup.
 

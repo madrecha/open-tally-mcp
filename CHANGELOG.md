@@ -4,8 +4,6 @@ Changes that matter to users are listed here.
 
 ## 0.2.0
 
-Not released yet.
-
 - Windows shows a notification when the connection to Tally is lost.
 - The web page links to Jamku PMS and Jamku Portal, made by the same team.
 - A ledger's contact details can be read, added, changed and removed: contact name, phone, mobile,
