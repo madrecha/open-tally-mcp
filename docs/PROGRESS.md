@@ -157,7 +157,9 @@ Carry into wave 2:
 GST sales, purchases, credit and debit notes, stock items, skills over MCP (#16) and the draft link fix (#11).
 - Built and reviewed: shared contract, Tally client, server with MCP and skills, web page.
 - Tried on the real Tally through the client: all four kinds and stock items, created, changed and deleted.
-- In progress: the whole app on the real Tally, and the web page with the real server.
+- Tried together: the whole app on the real Tally (`apps/server/scripts/real-app.ts`), and the web page with the real
+  server and the fake Tally.
+- To decide: whether a sale or purchase to a bill-wise party without a bill should get a new bill named after its number.
 - Not tried: licensed Tally, accounts integrated with inventory, changing invoices typed on Tally's screens, a real AI
   app or the built EXE with the new features. Refusals of SEZ, reverse charge, export, batches and godowns were tried
   only with the fake Tally.

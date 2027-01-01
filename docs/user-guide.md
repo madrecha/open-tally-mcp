@@ -139,6 +139,7 @@ A warning does not stop you, but read it before you approve:
 |---|---|
 | The GST differs from the rates in Tally, or it is IGST where CGST and SGST are due | Check the rate, the amounts and the place of supply. |
 | The GST could not be checked | A rate or a state is missing in Tally. Check the tax yourself. |
+| The entry would have no number | Your company numbers sales or credit notes by hand. Press **Edit** and type the number. |
 | The voucher number is already used, or has more than 16 characters | Use another number. |
 | A ledger or item has no Cess valuation type, or a unit has no UQC | Set it in Tally **before** you approve. |
 

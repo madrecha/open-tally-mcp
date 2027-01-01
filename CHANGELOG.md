@@ -13,7 +13,7 @@ Not released yet.
   they differ. It never fills them in or changes them.
 - An item line whose amount is not quantity x rate, less discount, is refused, with the right amount shown.
 - Before you approve, you are warned of what would make Tally leave an invoice out of GST returns: wrong
-  tax, a number already used or too long, or GST details missing on an item, ledger or unit. If Tally still
+  tax, a number missing, already used or too long, or GST details missing on an item, ledger or unit. If Tally still
   marks the entry so, the result says it.
 - The web page shows, edits and compares invoices and stock items. Warnings also show on the closed card.
 - With private details hidden, AI apps no longer see the state of a party.
