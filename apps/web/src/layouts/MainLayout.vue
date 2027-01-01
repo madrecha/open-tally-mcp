@@ -21,6 +21,7 @@ import KeyBar from "../components/KeyBar.vue";
 import KeyHint from "../components/KeyHint.vue";
 import KeysDialog from "../components/KeysDialog.vue";
 import PinResetNotice from "../components/PinResetNotice.vue";
+import TeamCredit from "../components/TeamCredit.vue";
 import UpdateBanner from "../components/UpdateBanner.vue";
 import { useEditingPing } from "../composables/useEditingPing.ts";
 import { useLayer } from "../composables/useLayer.ts";
@@ -183,6 +184,7 @@ function skip(): void {
           </q-item>
         </q-list>
       </nav>
+      <TeamCredit />
     </q-drawer>
 
     <q-page-container>

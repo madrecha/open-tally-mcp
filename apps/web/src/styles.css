@@ -1175,3 +1175,15 @@ summary {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.credit {
+  margin: 24px 0 0;
+  padding: 0 16px 12px;
+  font-size: 12px;
+  text-align: center;
+  opacity: 0.75;
+}
+
+.credit a {
+  color: inherit;
+}

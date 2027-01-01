@@ -2,6 +2,7 @@
 import { useSessionStore } from "../stores/session.ts";
 import { useUpdateStore } from "../stores/update.ts";
 import MessageBox from "./MessageBox.vue";
+import TeamCredit from "./TeamCredit.vue";
 
 const session = useSessionStore();
 const update = useUpdateStore();
@@ -46,5 +47,6 @@ const linked = location.pathname === "/approvals" && location.search.includes("d
         <li>The page opens again, signed in.</li>
       </ol>
     </template>
+    <TeamCredit />
   </main>
 </template>

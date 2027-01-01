@@ -3,6 +3,9 @@
 Open Tally MCP lets AI apps read TallyPrime, and prepare entries for you to check before they go
 into Tally.
 
+Brought to you with ❤️ by the team behind [Jamku PMS](https://madrecha.com/jamku) and
+[Jamku Portal](https://portal.jamku.app/).
+
 **Beta 1 is being tried by invited testers. There is no public download yet.** It has been tried with
 TallyPrime, licensed and in Education mode, and one AI app (OpenCode). Use it with a copy of your
 company, not your live books.
