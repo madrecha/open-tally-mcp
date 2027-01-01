@@ -16,7 +16,8 @@ export type VoucherType = z.infer<typeof VoucherTypeSchema>;
 export const IsoDateSchema = z.iso.date("Write the date as YYYY-MM-DD, for example 2027-04-01.");
 
 const name = z.string().trim().min(1).max(200);
-const text = z.string().trim().max(1000);
+export const TEXT_MAX_LENGTH = 1000;
+const text = z.string().trim().max(TEXT_MAX_LENGTH);
 
 export const BankDetailsSchema = z.strictObject({
   transactionType: z.enum(["cheque", "neft", "rtgs", "imps", "upi", "card", "other"]),

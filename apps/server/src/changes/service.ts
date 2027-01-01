@@ -8,6 +8,7 @@ import {
   LedgerSchema,
   quoted,
   resolveMode,
+  TEXT_MAX_LENGTH,
   VoucherSchema,
   type Draft,
   type DraftStatus,
@@ -16,6 +17,7 @@ import {
   type TallyResult,
   type ValidationMessage,
   type Voucher,
+  withNarrationSuffix,
 } from "@otm/shared";
 import { TallyError } from "@otm/tally";
 
@@ -135,10 +137,14 @@ export class Changes implements ChangeService {
     return this.#queue(() => this.#submit(request, origin));
   }
 
-  async #submit(request: ChangeRequest, origin: ChangeOrigin): Promise<ChangeOutcome> {
+  async #submit(asked: ChangeRequest, origin: ChangeOrigin): Promise<ChangeOutcome> {
     const settings = this.deps.settings();
-    const mode = resolveMode(settings, request.company);
+    const mode = resolveMode(settings, asked.company);
     if (mode === "read_only") return refused(READ_ONLY);
+    // Added here and nowhere later, so the user approves the narration that is posted, and their
+    // own edit of it is left as they wrote it.
+    const request = signed(asked, settings.narrationSuffix);
+    if (request === null) return refused(TOO_LONG);
 
     let inspection: Inspection;
     try {
@@ -703,6 +709,19 @@ function result(
 }
 
 const notThere = (): TallyResult => ({ ok: false, message: NOT_THERE, notInTally: true });
+
+const TOO_LONG =
+  "The narration is too long once the name or team ID from the settings is added to it. " +
+  `Keep both within ${TEXT_MAX_LENGTH} characters together.`;
+
+/** The request with the user's narration suffix, or `null` if that makes it too long. */
+function signed(request: ChangeRequest, suffix: string): ChangeRequest | null {
+  if (request.target !== "voucher" || request.operation === "delete") return request;
+  const narration = withNarrationSuffix(request.after.narration, suffix);
+  if (narration === undefined || narration === request.after.narration) return request;
+  if (narration.length > TEXT_MAX_LENGTH) return null;
+  return { ...request, after: { ...request.after, narration } };
+}
 
 const ledgerOf = (value: Draft["after"]): Ledger => {
   if (value === null || "lines" in value) throw new Error("Not a ledger.");

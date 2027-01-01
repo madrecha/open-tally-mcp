@@ -120,6 +120,13 @@ Change the mode on **Settings**, under **What may AI apps do?**
 - **Only entries made through this app** (same page) stops AI apps from changing or deleting what you entered in Tally
   yourself.
 
+## Your name or team ID on entries
+
+In a team, you can mark the entries you prepare. Under **Settings > Add your name or team ID to narrations**, type
+your name or ID, such as `STAFF-04`, and press **Save**. It is then added on a new line to the narration of every
+entry an AI app adds or changes, and you see it before you approve. It is not added to deletions or ledgers, and
+entries already waiting are not altered. Leave it empty to add nothing.
+
 ## Approving and rejecting
 
 Open **Approvals**. The **Waiting** tab lists the entries.

@@ -20,6 +20,12 @@ export const TallyAddressSchema = z.object({
 });
 export type TallyAddress = z.infer<typeof TallyAddressSchema>;
 
+const NarrationSuffixSchema = z
+  .string()
+  .trim()
+  .max(100, "Keep the name or team ID within 100 characters.")
+  .regex(/^[^\p{Cc}\u2028\u2029]*$/u, "Write the name or team ID on one line.");
+
 const CompanyModesSchema = z.record(z.string(), ModeSchema);
 
 export const SettingsSchema = z.object({
@@ -30,6 +36,8 @@ export const SettingsSchema = z.object({
   editScope: EditScopeSchema.default("any"),
   logRetentionDays: LogRetentionSchema.default(180),
   hideSensitive: z.boolean().default(false),
+  /** Added on a new line to the narration of every voucher an AI app prepares. */
+  narrationSuffix: NarrationSuffixSchema.default(""),
   tally: TallyAddressSchema.default({ host: "localhost", port: 9000 }),
   /** Only whether a PIN is set. The PIN and its hash are never part of the settings. */
   approvalPinEnabled: z.boolean().default(false),
@@ -44,6 +52,7 @@ export const SettingsUpdateSchema = z.strictObject({
   editScope: EditScopeSchema.optional(),
   logRetentionDays: LogRetentionSchema.optional(),
   hideSensitive: z.boolean().optional(),
+  narrationSuffix: NarrationSuffixSchema.optional(),
   tally: TallyAddressSchema.optional(),
   /**
    * Not a setting. The approval PIN, needed when one is set and the change turns on Direct Write

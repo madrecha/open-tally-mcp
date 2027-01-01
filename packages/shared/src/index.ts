@@ -1,6 +1,7 @@
 import "./zod-setup.ts";
 
 export * from "./money.ts";
+export * from "./narration.ts";
 export * from "./text.ts";
 export * from "./settings.ts";
 export * from "./voucher.ts";

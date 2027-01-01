@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { type LogRetention, type Mode, ModeSchema, TallyAddressSchema } from "@otm/shared";
+import {
+  type LogRetention,
+  type Mode,
+  ModeSchema,
+  SettingsUpdateSchema,
+  TallyAddressSchema,
+} from "@otm/shared";
 import { computed, ref, watch } from "vue";
 
 import GuardedConfirm from "../components/GuardedConfirm.vue";
@@ -32,10 +38,20 @@ watch(
   { immediate: true },
 );
 
+const suffix = ref("");
+const suffixError = ref("");
+watch(
+  () => settings.value?.narrationSuffix,
+  (saved) => (suffix.value = saved ?? ""),
+  { immediate: true },
+);
+
 useUnsaved(
   () =>
     !!settings.value &&
-    (host.value !== settings.value.tally.host || port.value !== String(settings.value.tally.port)),
+    (host.value !== settings.value.tally.host ||
+      port.value !== String(settings.value.tally.port) ||
+      suffix.value.trim() !== settings.value.narrationSuffix),
 );
 
 const guard = useGuardedSave(() => status.refresh());
@@ -43,6 +59,16 @@ function chooseMode(mode: Mode): void {
   if (mode !== settings.value?.mode) void guard.apply({ mode });
 }
 const keep = (days: LogRetention) => void guard.apply({ logRetentionDays: days });
+
+async function saveSuffix(): Promise<void> {
+  const parsed = SettingsUpdateSchema.safeParse({ narrationSuffix: suffix.value });
+  if (!parsed.success) {
+    suffixError.value = parsed.error.issues[0]?.message ?? "";
+    return;
+  }
+  suffixError.value = "";
+  await guard.apply(parsed.data);
+}
 
 async function saveAddress(): Promise<void> {
   const parsed = TallyAddressSchema.safeParse({ host: host.value, port: Number(port.value) });
@@ -104,6 +130,26 @@ async function saveAddress(): Promise<void> {
             When off, AI apps may also change or delete entries that you made in Tally, following
             the mode above.
           </p>
+        </section>
+
+        <section class="card">
+          <h2>Add your name or team ID to narrations</h2>
+          <p class="choice__text">
+            Added on a new line to the narration of every entry prepared by AI apps. Leave empty to
+            add nothing.
+          </p>
+          <form class="address" data-accept @submit.prevent="saveSuffix">
+            <q-input
+              v-model="suffix"
+              outlined
+              dense
+              maxlength="100"
+              label="Name or team ID, for example STAFF-04"
+              class="address__wide"
+            />
+            <q-btn outline no-caps type="submit" label="Save" :loading="store.saving" />
+          </form>
+          <MessageBox v-if="suffixError" kind="error">{{ suffixError }}</MessageBox>
         </section>
 
         <section class="card">

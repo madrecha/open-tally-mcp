@@ -5,6 +5,7 @@
 import {
   LedgerSchema,
   NOTE_MAX_LENGTH,
+  oneLine,
   resolveMode,
   VoucherSchema,
   VoucherTypeSchema,
@@ -126,7 +127,11 @@ function unsure(draft: Draft): string {
 }
 
 /** What the AI is told after asking for a change. It must never read as done when it is not. */
-async function submit(call: Call, request: ChangeRequest, summary: string[]): Promise<string> {
+async function submit(
+  call: Call,
+  request: ChangeRequest,
+  summarise: (draft: Draft) => string[],
+): Promise<string> {
   const outcome: ChangeOutcome = await call.ctx.changes.submit(request, call.origin);
   if (outcome.status === "refused") {
     throw new ToolError(
@@ -138,7 +143,10 @@ async function submit(call: Call, request: ChangeRequest, summary: string[]): Pr
     );
   }
   const warnings = messages(call, outcome.draft.validationMessages, "warning");
-  const tail = [...(warnings.length > 0 ? ["Warnings:", ...warnings] : []), ...summary];
+  const tail = [
+    ...(warnings.length > 0 ? ["Warnings:", ...warnings] : []),
+    ...summarise(outcome.draft),
+  ];
   if (outcome.status === "draft") {
     call.links.set(outcome.draft.id, outcome.url);
     return [
@@ -342,7 +350,7 @@ const saveVoucher: Tool = {
     const creditName = args.text("credit_ledger");
     const total = args.amount("amount");
     const inputs = args.list("lines")?.map(readLine);
-    const narration = written(args, "narration");
+    let narration = written(args, "narration");
     const number = written(args, "voucher_number");
     const reference = written(args, "reference");
     const method = args.choice("payment_method", METHODS);
@@ -380,6 +388,11 @@ const saveVoucher: Tool = {
       throw new ToolError(
         `The type of an entry cannot be changed; this one is a ${kind}. Delete it and add a new one.`,
       );
+    }
+
+    // Narration is shown to the AI on one line. Sent back as it was shown, its lines are kept.
+    if (before?.narration !== undefined && narration === oneLine(before.narration).trim()) {
+      narration = before.narration;
     }
 
     const books = await readBooks(call, company);
@@ -494,12 +507,18 @@ const saveVoucher: Tool = {
         "Nothing would change. Give the fields to change, with their new values.",
       );
     }
-    const summary = voucherSummary(call, after);
-    if (removedBills.length > 0) {
-      summary.push(
-        `Note: this removes the bill allocation ${removedBills.map((b) => call.shown.text(b)).join(", ")}.`,
-      );
-    }
+    // What the draft holds, which may have the user's name or team ID added to the narration.
+    const summary = (draft: Draft): string[] => [
+      ...voucherSummary(
+        call,
+        draft.target === "voucher" && draft.after !== null ? draft.after : after,
+      ),
+      ...(removedBills.length > 0
+        ? [
+            `Note: this removes the bill allocation ${removedBills.map((b) => call.shown.text(b)).join(", ")}.`,
+          ]
+        : []),
+    ];
     return submit(
       call,
       current
@@ -725,7 +744,7 @@ const saveMaster: Tool = {
       present === undefined
         ? { target: "ledger", operation: "create", company, after }
         : { target: "ledger", operation: "alter", company, targetId: present, after },
-      summary,
+      () => summary,
     );
   },
 };
@@ -761,7 +780,7 @@ const deleteEntry: Tool = {
       return submit(
         call,
         { target: "ledger", operation: "delete", company, targetId: ledger.name },
-        [`Delete ledger ${call.shown.text(ledger.name)}.`],
+        () => [`Delete ledger ${call.shown.text(ledger.name)}.`],
       );
     }
     const current = await findVoucherById(call, company, target);
@@ -774,7 +793,7 @@ const deleteEntry: Tool = {
         targetId: current.tallyId,
         date: current.date,
       },
-      [
+      () => [
         `Delete voucher ${entryName(call.shown, current)} dated ${showDate(current.date)}, ` +
           `${rupees(current.totalPaise)} (id ${entryId(current)}).`,
       ],

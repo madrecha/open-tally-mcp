@@ -338,6 +338,45 @@ describe("modes and scope", () => {
     expect(imports(h.fake)).toBe(1);
   });
 
+  test("the narration suffix is put on new and changed entries, once, and posted", async () => {
+    const suffix = (narrationSuffix: string) => h.core.settings.update({ narrationSuffix });
+    const before = await pending(create({ narration: "Earlier" }));
+    suffix("STAFF-04");
+    const draft = await pending(create({ narration: "April rent", date: "2026-04-02" }));
+    expect(draft.after).toMatchObject({ narration: "April rent\nSTAFF-04" });
+    // A draft that was already waiting is not rewritten.
+    expect(h.core.changes.getDraft(before.id)?.after).toMatchObject({ narration: "Earlier" });
+
+    await approve(draft);
+    expect(h.core.changes.getDraft(draft.id)?.status).toBe("posted");
+    expect(logged()[0]?.after).toMatchObject({ narration: "April rent\nSTAFF-04" });
+
+    const targetId = h.core.changes.getDraft(draft.id)?.tallyResult?.tallyId ?? "";
+    const altered = await pending({
+      target: "voucher",
+      operation: "alter",
+      company: h.company,
+      targetId,
+      date: "2026-04-02",
+      after: voucher({ narration: "April rent\nSTAFF-04", date: "2026-04-02" }),
+    });
+    expect(altered.after).toMatchObject({ narration: "April rent\nSTAFF-04" });
+  });
+
+  test("an entry without narration gets the suffix alone, and too long a one is refused", async () => {
+    h.core.settings.update({ narrationSuffix: "Ram" });
+    expect((await pending(create({ narration: "" }))).after).toMatchObject({ narration: "Ram" });
+    const long = await submit(create({ narration: "x".repeat(998) }));
+    expect(long.status).toBe("refused");
+    const ledger = await pending({
+      target: "ledger",
+      operation: "create",
+      company: h.company,
+      after: { name: "Office Tea", group: "Indirect Expenses" },
+    });
+    expect(ledger.after).not.toHaveProperty("narration");
+  });
+
   test("Read Only refuses, and a later switch stops a waiting draft", async () => {
     const draft = await pending();
     h.core.settings.update({ mode: "read_only" });

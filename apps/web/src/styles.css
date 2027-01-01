@@ -1076,6 +1076,9 @@ summary {
   align-items: center;
   margin: var(--s2) 0;
 }
+.address__wide {
+  flex: 1 1 280px;
+}
 .signin {
   max-width: 560px;
   margin: 0 auto;

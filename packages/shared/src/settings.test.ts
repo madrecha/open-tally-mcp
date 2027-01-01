@@ -11,6 +11,7 @@ describe("settings", () => {
       editScope: "any",
       logRetentionDays: 180,
       hideSensitive: false,
+      narrationSuffix: "",
       tally: { host: "localhost", port: 9000 },
       approvalPinEnabled: false,
     });
