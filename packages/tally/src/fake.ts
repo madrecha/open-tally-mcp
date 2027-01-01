@@ -645,10 +645,12 @@ export class FakeTally {
         const lines = v.lines
           .map((l) => `<E>${el("L", l.ledger)}${el("X", amountText(l.amount))}</E>`)
           .join("");
+        const header = v.invoice?.header.PARTYLEDGERNAME;
+        const party = header && textOf(header, "PARTYLEDGERNAME");
         return (
           `<V>${el("D", compactDate(v.date))}${el("G", this.guid(v.masterId))}` +
           `${el("M", v.masterId)}${el("A", v.alterId)}${el("T", v.type)}${el("N", v.number)}` +
-          `${el("P", v.lines[0]?.ledger ?? "")}${el("R", v.narration)}${el("F", v.reference)}` +
+          `${el("P", party ?? v.lines[0]?.ledger ?? "")}${el("R", v.narration)}${el("F", v.reference)}` +
           `<C>No</C><O>No</O>${lines}</V>`
         );
       });

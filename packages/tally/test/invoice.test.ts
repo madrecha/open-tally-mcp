@@ -239,6 +239,31 @@ describe("invoices", () => {
     expect(found.unsupported).toContain("reverse charge");
   });
 
+  test("the total is what the party owes, also when a round-off takes something off", async () => {
+    const sale = invoice("sales", true, false, "T-1");
+    const lines: Voucher["lines"] = sale.lines.map((l) =>
+      l.side === "debit" ? { ...l, amountPaise: 235_50, bills: [] } : l,
+    );
+    lines.push({ ledger: "Round Off", side: "debit", amountPaise: 50 });
+    const { saved } = await post({ ...sale, lines });
+    expect(saved.totalPaise).toBe(235_50);
+    const period = { from: sale.date, to: sale.date };
+    const { vouchers } = await client.searchVouchers(C, {
+      ...period,
+      minPaise: 235_50,
+      maxPaise: 235_50,
+    });
+    expect(vouchers.map((v) => v.voucherNumber)).toEqual(["T-1"]);
+  });
+
+  test("every automatic numbering method counts as one", async () => {
+    fake.numbering.Sales = "Multi-user Auto";
+    fake.numbering.Purchase = "Manual";
+    const types = await client.voucherTypes(C);
+    const auto = (name: string) => types.find((t) => t.name === name)?.automaticNumbering;
+    expect([auto("Sales"), auto("Purchase")]).toEqual([true, false]);
+  });
+
   test("a back-dated invoice takes the party's details of its own date", async () => {
     const buyer = fake.ledgers.find((l) => l.name === "Local Buyer")!;
     buyer.fields["LEDMAILINGDETAILS.LIST"] +=

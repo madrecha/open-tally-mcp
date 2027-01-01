@@ -305,7 +305,8 @@ export class TallyReader {
     return collectionItems(xml, "VOUCHERTYPE").map((node) => ({
       name: node.attrs.NAME ?? "",
       parent: childText(node, "PARENT"),
-      automaticNumbering: childText(node, "NUMBERINGMETHOD").startsWith("Automatic"),
+      // "Automatic", "Automatic (Manual Override)" and "Multi-user Auto".
+      automaticNumbering: /\bauto/i.test(childText(node, "NUMBERINGMETHOD")),
     }));
   }
 

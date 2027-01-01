@@ -111,6 +111,21 @@ export function groupInfo(node: XmlNode): GroupInfo {
   };
 }
 
+/**
+ * What an entry is for. On an invoice that is what the party owes or is owed: a round-off or
+ * discount that takes something off is a debit too, so the debit total of a sale can be more.
+ */
+function totalOf(typeName: string, party: string, lines: VoucherSummary["lines"]): number {
+  const type = SHARED_TYPES[typeName];
+  if (type !== undefined && INVOICES.includes(type) && party !== "") {
+    const net = lines
+      .filter((l) => l.ledger === party)
+      .reduce((sum, l) => sum + (l.side === "debit" ? l.amountPaise : -l.amountPaise), 0);
+    if (net !== 0) return Math.abs(net);
+  }
+  return lines.reduce((sum, l) => (l.side === "debit" ? sum + l.amountPaise : sum), 0);
+}
+
 /** The reply to `voucherReportRequest`. */
 export function reportVouchers(xml: string): VoucherSummary[] {
   const data = child(parseXml(xml), "DATA");
@@ -131,7 +146,7 @@ export function reportVouchers(xml: string): VoucherSummary[] {
       reference: childText(node, "F"),
       cancelled: childText(node, "C") === "Yes",
       optional: childText(node, "O") === "Yes",
-      totalPaise: lines.reduce((sum, l) => (l.side === "debit" ? sum + l.amountPaise : sum), 0),
+      totalPaise: totalOf(childText(node, "T"), childText(node, "P"), lines),
       lines,
     };
   });
@@ -213,7 +228,11 @@ export function voucherSummary(node: XmlNode): VoucherSummary {
     reference: childText(node, "REFERENCE"),
     cancelled: childText(node, "ISCANCELLED") === "Yes",
     optional: childText(node, "ISOPTIONAL") === "Yes",
-    totalPaise: lines.reduce((sum, l) => (l.side === "debit" ? sum + l.amountPaise : sum), 0),
+    totalPaise: totalOf(
+      childText(node, "VOUCHERTYPENAME"),
+      childText(node, "PARTYLEDGERNAME"),
+      lines,
+    ),
     lines,
   };
 }

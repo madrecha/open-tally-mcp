@@ -119,7 +119,7 @@ export interface VoucherSummary {
   reference: string;
   cancelled: boolean;
   optional: boolean;
-  /** The debit total, which equals the credit total. */
+  /** On an invoice what the party owes or is owed, otherwise the debit total. */
   totalPaise: Paise;
   lines: { ledger: string; side: Side; amountPaise: Paise }[];
 }
