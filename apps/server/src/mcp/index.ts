@@ -74,7 +74,6 @@ function decodeHeader(value: string): string {
 }
 
 export function createMcpRoutes(ctx: AppContext, options: McpOptions = {}): Hono {
-  const links = new Map<string, string>();
   const today = options.today ?? (() => localToday());
 
   const factory: McpServerFactory = (context) => {
@@ -124,7 +123,6 @@ export function createMcpRoutes(ctx: AppContext, options: McpOptions = {}): Hono
           shown: new Shown(hide),
           today: today(),
           origin: { client: decodeHeader(client).slice(0, 100) },
-          links,
           read: { deadlineMs: READ_DEADLINE_MS, signal: extra.mcpReq.signal },
         };
         const text = await tool.run(new Args(input, Object.keys(tool.properties)), call);

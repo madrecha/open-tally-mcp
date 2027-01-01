@@ -45,13 +45,15 @@ export function createCore(options: CoreOptions): Core {
   const log = new LogStore(db, drafts);
   const notes = new Notes(db);
   const tally = tallyProvider(() => settings.get().tally, options.tallyTimeoutMs);
+  const draftUrl = (id: string): string =>
+    `http://127.0.0.1:${options.port()}/approvals?draft=${id}`;
   const changes = new Changes({
     drafts,
     log,
     own: new OwnLedgers(db),
     settings: () => settings.get(),
     tally,
-    draftUrl: (id) => `http://127.0.0.1:${options.port()}/approvals?draft=${id}`,
+    draftUrl,
     ...(options.note ? { note: options.note } : {}),
   });
   const context: AppContext = {
@@ -59,6 +61,7 @@ export function createCore(options: CoreOptions): Core {
     tally: () => tally().client,
     changes,
     notes,
+    draftUrl,
     version: VERSION,
     verifyMcpToken: auth.verifyMcpToken,
   };

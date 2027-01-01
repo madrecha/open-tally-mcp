@@ -60,6 +60,7 @@ export function testContext(): TestContext {
     ctx: {
       settings: () => test.settings,
       tally: () => new TallyClient({ port, timeoutMs: 5000 }),
+      draftUrl: (id) => `http://127.0.0.1:47800/approvals?draft=${id}`,
       version: "0.0.1-test",
       verifyMcpToken: (token) => token === TOKEN,
       changes: {
@@ -68,7 +69,7 @@ export function testContext(): TestContext {
           if (test.outcome) return test.outcome;
           const draft = makeDraft(request, `draft-${test.submitted.length}`);
           test.drafts.set(draft.id, draft);
-          return { status: "draft", draft, url: `http://127.0.0.1:47800/approvals/${draft.id}` };
+          return { status: "draft", draft, url: test.ctx.draftUrl(draft.id) };
         },
         getDraft: (id) => test.drafts.get(id) ?? null,
       },

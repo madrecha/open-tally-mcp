@@ -148,7 +148,6 @@ async function submit(
     ...summarise(outcome.draft),
   ];
   if (outcome.status === "draft") {
-    call.links.set(outcome.draft.id, outcome.url);
     return [
       `DRAFT SAVED. ${wording(outcome.draft).pending}`,
       `The user must approve it at: ${outcome.url}`,
@@ -835,7 +834,7 @@ const getDraft: Tool = {
     if (!draft) {
       throw new ToolError(`There is no draft "${id}". Copy the id from the save or delete reply.`);
     }
-    const link = draft.status === "draft" ? call.links.get(draft.id) : undefined;
+    const link = draft.status === "draft" ? call.ctx.draftUrl(draft.id) : undefined;
     const note = draft.tallyResult?.message;
     const problems = draft.validationMessages.map((m) => m.message);
     const clean = (text: string) => (call.shown.hide ? redactMessage(text) : text);

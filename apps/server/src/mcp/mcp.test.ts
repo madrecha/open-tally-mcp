@@ -754,7 +754,7 @@ describe("saving", () => {
       narration: "Rent",
     });
     expect(text).toStartWith("DRAFT SAVED. The entry is NOT in Tally yet.");
-    expect(text).toContain("http://127.0.0.1:47800/approvals/draft-1");
+    expect(text).toContain("http://127.0.0.1:47800/approvals?draft=draft-1");
     expect(t.submitted[0]!.request).toEqual({
       target: "voucher",
       operation: "create",
@@ -771,7 +771,7 @@ describe("saving", () => {
     });
     const status = await ok("get_draft", { id: "draft-1" });
     expect(status).toContain("WAITING");
-    expect(status).toContain("approvals/draft-1");
+    expect(status).toContain("approvals?draft=draft-1");
   });
 
   test("lines as JSON text, bills and bank details", async () => {
@@ -953,6 +953,25 @@ describe("saving", () => {
     const searched = await ok("get_draft", { id: "lost" });
     expect(searched).toContain("Tally was searched and the change is not there.");
     expect(searched).toContain("finish it on the web page. Do NOT send it again.");
+  });
+
+  test("get_draft gives the link of a waiting draft it did not save itself", async () => {
+    // As after a restart: the draft is only in the store.
+    const request = {
+      target: "ledger",
+      operation: "delete",
+      company: "Demo Traders Pvt Ltd",
+      targetId: "Rent",
+    } as const;
+    const draft = makeDraft(request, "kept");
+    t.drafts.set("kept", draft);
+    expect(await ok("get_draft", { id: "kept" })).toContain(
+      "Approve at: http://127.0.0.1:47800/approvals?draft=kept",
+    );
+    for (const status of ["posted", "rejected"] as const) {
+      t.drafts.set("kept", { ...draft, status });
+      expect(await ok("get_draft", { id: "kept" })).not.toContain("/approvals");
+    }
   });
 
   test("a note is only suggested", async () => {

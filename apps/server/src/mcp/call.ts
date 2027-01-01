@@ -15,8 +15,6 @@ export interface Call {
   origin: ChangeOrigin;
   /** The budget for long reads: ends before the AI app gives up, and when it cancels. */
   read: ReadOptions;
-  /** Web links of drafts made since the app started, by draft id. */
-  links: Map<string, string>;
 }
 
 /** AI apps usually wait about a minute for a tool. */

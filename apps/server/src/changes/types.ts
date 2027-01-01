@@ -67,6 +67,8 @@ export interface AppContext {
   tally(): TallyClient;
   changes: ChangeService;
   notes: NoteService;
+  /** The web page where the user approves this draft, on the port served now. */
+  draftUrl(id: string): string;
   version: string;
   /** Checks the token of an `Authorization: Bearer` header. */
   verifyMcpToken(token: string): boolean;
