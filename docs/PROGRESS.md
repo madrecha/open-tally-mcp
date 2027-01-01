@@ -7,13 +7,13 @@ This file only tracks where the work stands.
 
 State at the last update of this file; `git log` shows what came after.
 
-**Done and on GitHub up to `693017c`**
+**Done and on GitHub up to `d2affde`**
 - All work of the first night, the Connect and updates screens, the installer, the logo and the icon near the clock.
 - First try-out of everything together on 1 January 2027: the installed EXE, OpenCode with DeepSeek Flash 4.1 and the
   real Tally, in the test company. Every figure checked matched. Faults found were fixed. See `connect-notes.md`.
 - Security review, report only, then fixes: the program on the port must show that it is ours before anything is sent
   to it; new token and no old sign-ins at each start; invisible characters removed; mode checked again just before a
-  write; hidden details cannot be found by searching; longer PIN locks. Not yet run on Windows.
+  write; hidden details cannot be found by searching; longer PIN locks. Trial on Windows passed, see `releasing.md`.
 - Rejected entries are in the Log. The server marks entries Tally saved differently.
 - User guide: `user-guide.md`. GitHub build steps moved off Node 20.
 
@@ -22,7 +22,8 @@ State at the last update of this file; `git log` shows what came after.
 - The approval PIN does not protect company notes. A forgotten PIN is reset with Windows sign-in.
 - Rejected entries appear in the Log, marked Rejected.
 
-**Before Beta 1:** finish the short Windows trial, build the installer from the release commit, owner's hand check.
+**Beta 1 installer:** built from `d2affde` and checked, not yet run by the owner. Left: the owner's hand check, then
+they hand it to testers.
 
 **Beta 2:** GST sales and purchase, stock items, and our skill served through the MCP Skills extension (SEP-2640).
 
